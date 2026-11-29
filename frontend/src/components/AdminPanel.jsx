@@ -14,6 +14,8 @@ import {
   adminDeleteSubscription,
   adminGetFeedbacks,
   adminReplyFeedback,
+  adminEditFeedbackReply,
+  adminDeleteFeedbackReply,
   adminToggleRepliedFeedback,
   adminDeleteFeedback,
   adminGetContactMessages,
@@ -186,6 +188,8 @@ export default function AdminPanel() {
   // Tab 1 (Users)
   const [searchQuery, setSearchQuery] = useState('');
   const [planFilter, setPlanFilter] = useState('all'); // 'all' | 'free' | 'starter' | 'pro' | 'online' | 'locked'
+  const [userWaFilter, setUserWaFilter] = useState('all'); // 'all' | 'connected' | 'not_connected'
+  const [userSortOrder, setUserSortOrder] = useState('newest'); // 'newest' | 'oldest' | 'name_asc' | 'name_desc'
 
   // Tab 2 (Subscriptions)
   const [subSearchQuery, setSubSearchQuery] = useState('');
@@ -197,9 +201,12 @@ export default function AdminPanel() {
 
   // Tab 4 (Support & Feedback)
   const [feedbackSearchQuery, setFeedbackSearchQuery] = useState('');
+  const [feedbackTypeFilter, setFeedbackTypeFilter] = useState('all'); // 'all' | 'personal' | 'community'
+  const [feedbackSortOrder, setFeedbackSortOrder] = useState('newest'); // 'newest' | 'oldest' | 'unanswered_first' | 'name_asc'
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [selectedUserGroup, setSelectedUserGroup] = useState(null);
   const [groupModalTab, setGroupModalTab] = useState('personal'); // 'personal' | 'community'
+  const [editingReply, setEditingReply] = useState(null); // { feedbackId, replyIndex, text }
 
   // Screenshot modal preview
   const [previewScreenshot, setPreviewScreenshot] = useState(null);
@@ -463,6 +470,61 @@ export default function AdminPanel() {
     }
   };
 
+  const handleEditReply = async (feedbackId, replyIndex, newText) => {
+    const cleanText = (newText || '').trim();
+    if (!cleanText) {
+      toast.error('Reply text cannot be empty.');
+      return;
+    }
+    setActionLoadingId(`${feedbackId}_${replyIndex}`);
+    try {
+      const res = await adminEditFeedbackReply(token, feedbackId, replyIndex, cleanText);
+      const updatedItem = res?.feedback;
+      setFeedbacks(prev => prev.map(f => {
+        if (f._id !== feedbackId) return f;
+        if (updatedItem) return updatedItem;
+        const currentReplies = Array.isArray(f.adminReplies) ? [...f.adminReplies] : [];
+        if (currentReplies[replyIndex]) {
+          currentReplies[replyIndex].text = cleanText;
+        }
+        return { ...f, adminReplies: currentReplies, adminReply: cleanText };
+      }));
+      setEditingReply(null);
+      toast.success('Reply updated successfully!');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to update reply.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleDeleteReply = async (feedbackId, replyIndex) => {
+    if (!window.confirm('Are you sure you want to delete this reply?')) return;
+    setActionLoadingId(`${feedbackId}_${replyIndex}`);
+    try {
+      const res = await adminDeleteFeedbackReply(token, feedbackId, replyIndex);
+      const updatedItem = res?.feedback;
+      setFeedbacks(prev => prev.map(f => {
+        if (f._id !== feedbackId) return f;
+        if (updatedItem) return updatedItem;
+        const currentReplies = Array.isArray(f.adminReplies) ? [...f.adminReplies] : [];
+        currentReplies.splice(replyIndex, 1);
+        const last = currentReplies.length > 0 ? currentReplies[currentReplies.length - 1].text : '';
+        return {
+          ...f,
+          adminReplies: currentReplies,
+          adminReply: last,
+          isReplied: currentReplies.length > 0
+        };
+      }));
+      toast.success('Reply deleted successfully!');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to delete reply.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
   const handleDeleteFeedback = async (id, userName) => {
     if (!window.confirm(`Are you sure you want to PERMANENTLY delete this feedback from "${userName || 'this user'}"?\n\nThis will remove it from the database completely.`)) {
       return;
@@ -495,32 +557,65 @@ export default function AdminPanel() {
 
   // ── Filtered Users List ───────────────────────────────────────────────────
   const filteredUsers = useMemo(() => {
-    return users.filter(u => {
+    const list = users.filter(u => {
       // Search
       const q = searchQuery.toLowerCase().trim();
       const matchSearch =
         !q ||
         (u.name && u.name.toLowerCase().includes(q)) ||
         (u.email && u.email.toLowerCase().includes(q)) ||
-        (u.phone && u.phone.includes(q));
+        (u.phone && String(u.phone).includes(q)) ||
+        (u.id && String(u.id).toLowerCase().includes(q));
 
       if (!matchSearch) return false;
 
       // Plan filter
-      if (planFilter === 'online') return u.isOnline;
-      if (planFilter === 'locked') return u.isLocked;
-      if (planFilter === 'free') return u.plan === 'free' && !u.isLocked;
-      if (planFilter === 'starter') return u.plan === 'starter' && !u.isLocked;
-      if (planFilter === 'pro') return u.plan === 'pro' && !u.isLocked;
+      if (planFilter === 'online') {
+        if (!u.isOnline) return false;
+      } else if (planFilter === 'locked') {
+        if (!u.isLocked) return false;
+      } else if (planFilter === 'free') {
+        if (u.plan !== 'free' || u.isLocked) return false;
+      } else if (planFilter === 'starter') {
+        if (u.plan !== 'starter' || u.isLocked) return false;
+      } else if (planFilter === 'pro') {
+        if (u.plan !== 'pro' || u.isLocked) return false;
+      }
+
+      // WhatsApp connected filter
+      if (userWaFilter === 'connected') {
+        if (!u.phone) return false;
+      } else if (userWaFilter === 'not_connected') {
+        if (u.phone) return false;
+      }
 
       return true;
     });
-  }, [users, searchQuery, planFilter]);
+
+    // Sort order
+    list.sort((a, b) => {
+      if (userSortOrder === 'newest') {
+        return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+      }
+      if (userSortOrder === 'oldest') {
+        return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+      }
+      if (userSortOrder === 'name_asc') {
+        return (a.name || '').localeCompare(b.name || '');
+      }
+      if (userSortOrder === 'name_desc') {
+        return (b.name || '').localeCompare(a.name || '');
+      }
+      return 0;
+    });
+
+    return list;
+  }, [users, searchQuery, planFilter, userWaFilter, userSortOrder]);
 
   // Reset user page when search or plan filter changes
   useEffect(() => {
     setUserPage(1);
-  }, [searchQuery, planFilter]);
+  }, [searchQuery, planFilter, userWaFilter, userSortOrder]);
 
   // Paginated users (Tab 1)
   const paginatedUsers = useMemo(() => {
@@ -597,7 +692,7 @@ export default function AdminPanel() {
   // Reset feedback page when search or feedback filter changes
   useEffect(() => {
     setFeedbackPage(1);
-  }, [feedbackSearchQuery, feedbackFilter]);
+  }, [feedbackSearchQuery, feedbackFilter, feedbackTypeFilter, feedbackSortOrder]);
 
   // Grouped feedbacks by user (Tab 4)
   const userFeedbackGroups = useMemo(() => {
@@ -630,8 +725,9 @@ export default function AdminPanel() {
         if (f.userName) group.userName = f.userName;
         if (f.userPhoto) group.userPhoto = f.userPhoto;
       }
-      const isUnreplied = !f.isReplied && !f.adminReply && (!f.adminReplies || f.adminReplies.length === 0);
-      if (isUnreplied) {
+      // Check if this inquiry needs reply
+      const isReplied = Boolean(f.isReplied || f.adminReply || (f.adminReplies && f.adminReplies.length > 0));
+      if (!isReplied) {
         group.hasUnreplied = true;
       }
       const repCount = (f.adminReplies?.length) || (f.adminReply ? 1 : 0);
@@ -642,18 +738,31 @@ export default function AdminPanel() {
       g.items.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
       g.personalItems.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
       g.publicItems.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+      // Re-evaluate hasUnreplied from sorted items: true if ANY personal item is not replied
+      // (or if all personal are replied/none, check any public item)
+      g.hasUnreplied = g.items.some(item => !item.isReplied && !item.adminReply && (!item.adminReplies || item.adminReplies.length === 0));
       return g;
     });
 
-    // Sort: unreplied groups first, then newest message
+    // Default sorting: Newest user message first, or unreplied first depending on sortOrder
     groups.sort((a, b) => {
-      if (a.hasUnreplied && !b.hasUnreplied) return -1;
-      if (!a.hasUnreplied && b.hasUnreplied) return 1;
+      if (feedbackSortOrder === 'unanswered_first') {
+        if (a.hasUnreplied && !b.hasUnreplied) return -1;
+        if (!a.hasUnreplied && b.hasUnreplied) return 1;
+        return b.latestDate - a.latestDate;
+      }
+      if (feedbackSortOrder === 'oldest') {
+        return a.latestDate - b.latestDate;
+      }
+      if (feedbackSortOrder === 'name_asc') {
+        return (a.userName || '').localeCompare(b.userName || '');
+      }
+      // Default: newest first (latest message of any user right at the top)
       return b.latestDate - a.latestDate;
     });
 
     return groups;
-  }, [feedbacks]);
+  }, [feedbacks, feedbackSortOrder]);
 
   // Filtered feedback user groups (Tab 4)
   const filteredUserGroups = useMemo(() => {
@@ -664,6 +773,7 @@ export default function AdminPanel() {
         g.userName.toLowerCase().includes(q) ||
         g.userId.toLowerCase().includes(q) ||
         g.items.some(it =>
+          (it._id && String(it._id).toLowerCase().includes(q)) ||
           (it.message && it.message.toLowerCase().includes(q)) ||
           (it.adminReply && it.adminReply.toLowerCase().includes(q)) ||
           (it.adminReplies && it.adminReplies.some(r => r.text && r.text.toLowerCase().includes(q)))
@@ -671,11 +781,17 @@ export default function AdminPanel() {
 
       if (!matchSearch) return false;
 
-      if (feedbackFilter === 'unanswered') return g.hasUnreplied;
-      if (feedbackFilter === 'answered') return !g.hasUnreplied;
+      // Status filter
+      if (feedbackFilter === 'unanswered' && !g.hasUnreplied) return false;
+      if (feedbackFilter === 'answered' && g.hasUnreplied) return false;
+
+      // Type filter
+      if (feedbackTypeFilter === 'personal' && g.personalItems.length === 0) return false;
+      if (feedbackTypeFilter === 'community' && g.publicItems.length === 0) return false;
+
       return true;
     });
-  }, [userFeedbackGroups, feedbackSearchQuery, feedbackFilter]);
+  }, [userFeedbackGroups, feedbackSearchQuery, feedbackFilter, feedbackTypeFilter]);
 
   // Paginated user feedback groups (Tab 4)
   const paginatedUserGroups = useMemo(() => {
@@ -1022,54 +1138,108 @@ export default function AdminPanel() {
         {activeTab === 'users' && (
           <div className="bg-slate-900/90 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
             {/* Filter & Search Bar */}
-            <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4">
-              {/* Search */}
-              <div className="relative w-full md:w-80">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Search by name, phone (+91), email…"
-                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all"
-                />
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs">
-                  🔍
-                </span>
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs p-1"
-                    title="Clear search"
-                  >
-                    ✕
-                  </button>
-                )}
+            <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col gap-3">
+              <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+                {/* Search */}
+                <div className="relative w-full md:w-80">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="Search by name, phone (+91), email, ID…"
+                    className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all"
+                  />
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs">
+                    🔍
+                  </span>
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs p-1"
+                      title="Clear search"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                {/* Filter Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0">
+                  {[
+                    { id: 'all', label: `All (${users.length})` },
+                    { id: 'online', label: `🟢 Online (${users.filter(u => u.isOnline).length})` },
+                    { id: 'free', label: 'Free Tier' },
+                    { id: 'starter', label: 'Starter' },
+                    { id: 'pro', label: 'Pro' },
+                    { id: 'locked', label: `🔒 Locked (${users.filter(u => u.isLocked).length})` }
+                  ].map(tab => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setPlanFilter(tab.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                        planFilter === tab.id
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-800/80 text-slate-400 hover:text-white hover:bg-slate-700/80'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* Filter Pills */}
-              <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0">
-                {[
-                  { id: 'all', label: `All (${users.length})` },
-                  { id: 'online', label: `🟢 Online (${users.filter(u => u.isOnline).length})` },
-                  { id: 'free', label: 'Free Tier' },
-                  { id: 'starter', label: 'Starter' },
-                  { id: 'pro', label: 'Pro' },
-                  { id: 'locked', label: `🔒 Locked (${users.filter(u => u.isLocked).length})` }
-                ].map(tab => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setPlanFilter(tab.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
-                      planFilter === tab.id
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-800/80 text-slate-400 hover:text-white hover:bg-slate-700/80'
-                    }`}
+              {/* Extra Filters Row: WhatsApp Connected & Sort Order */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/60 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-slate-400 font-semibold text-[11px] flex items-center gap-1">
+                    <span>📱 WhatsApp:</span>
+                  </span>
+                  <div className="inline-flex rounded-xl bg-slate-950 p-0.5 border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setUserWaFilter('all')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
+                        userWaFilter === 'all' ? 'bg-slate-800 text-white shadow-xs' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUserWaFilter('connected')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all flex items-center gap-1 ${
+                        userWaFilter === 'connected' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <span>✓ Connected ({users.filter(u => Boolean(u.phone)).length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUserWaFilter('not_connected')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all flex items-center gap-1 ${
+                        userWaFilter === 'not_connected' ? 'bg-amber-600 text-white shadow-xs' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <span>✕ Not Linked ({users.filter(u => !u.phone).length})</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-400 font-semibold text-[11px]">Sort By:</span>
+                  <select
+                    value={userSortOrder}
+                    onChange={e => setUserSortOrder(e.target.value)}
+                    className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:border-emerald-500 outline-none"
                   >
-                    {tab.label}
-                  </button>
-                ))}
+                    <option value="newest">📅 Newest Joined First</option>
+                    <option value="oldest">📅 Oldest First</option>
+                    <option value="name_asc">🔤 Name (A → Z)</option>
+                    <option value="name_desc">🔤 Name (Z → A)</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -1716,66 +1886,118 @@ export default function AdminPanel() {
             </div>
 
             {/* Filter & Search Bar */}
-            <div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4">
-              {/* Search */}
-              <div className="relative w-full md:w-80">
-                <input
-                  type="text"
-                  value={feedbackSearchQuery}
-                  onChange={e => setFeedbackSearchQuery(e.target.value)}
-                  placeholder="Search user, inquiry, reply..."
-                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all"
-                />
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs">
-                  🔍
-                </span>
-                {feedbackSearchQuery && (
+            <div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 flex flex-col gap-3">
+              <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+                {/* Search */}
+                <div className="relative w-full md:w-80">
+                  <input
+                    type="text"
+                    value={feedbackSearchQuery}
+                    onChange={e => setFeedbackSearchQuery(e.target.value)}
+                    placeholder="Search user, user_acc_..., inquiry, reply..."
+                    className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all"
+                  />
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs">
+                    🔍
+                  </span>
+                  {feedbackSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setFeedbackSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs p-1"
+                      title="Clear search"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                {/* Status Filter Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0">
                   <button
                     type="button"
-                    onClick={() => setFeedbackSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs p-1"
-                    title="Clear search"
+                    onClick={() => setFeedbackFilter('all')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                      feedbackFilter === 'all'
+                        ? 'bg-emerald-500 text-white shadow-sm'
+                        : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
                   >
-                    ✕
+                    All ({userFeedbackGroups.length} Users)
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setFeedbackFilter('unanswered')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                      feedbackFilter === 'unanswered'
+                        ? 'bg-amber-500 text-slate-950 shadow-sm font-bold'
+                        : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Awaiting Reply ({userFeedbackGroups.filter(g => g.hasUnreplied).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFeedbackFilter('answered')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                      feedbackFilter === 'answered'
+                        ? 'bg-teal-600 text-white shadow-sm font-bold'
+                        : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Replied / Resolved ({userFeedbackGroups.filter(g => !g.hasUnreplied).length})
+                  </button>
+                </div>
               </div>
 
-              {/* Status Filter Pills */}
-              <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0">
-                <button
-                  type="button"
-                  onClick={() => setFeedbackFilter('all')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
-                    feedbackFilter === 'all'
-                      ? 'bg-emerald-500 text-white shadow-sm'
-                      : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  All ({userFeedbackGroups.length} Users)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFeedbackFilter('unanswered')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
-                    feedbackFilter === 'unanswered'
-                      ? 'bg-amber-500 text-slate-950 shadow-sm font-bold'
-                      : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Awaiting Reply ({userFeedbackGroups.filter(g => g.hasUnreplied).length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFeedbackFilter('answered')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
-                    feedbackFilter === 'answered'
-                      ? 'bg-teal-600 text-white shadow-sm font-bold'
-                      : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Replied / Resolved ({userFeedbackGroups.filter(g => !g.hasUnreplied).length})
-                </button>
+              {/* Extra Row: Support Type Filter & Sort Order */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/60 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-slate-400 font-semibold text-[11px]">Channel:</span>
+                  <div className="inline-flex rounded-xl bg-slate-950 p-0.5 border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setFeedbackTypeFilter('all')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
+                        feedbackTypeFilter === 'all' ? 'bg-slate-800 text-white shadow-xs' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      All Channels
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFeedbackTypeFilter('personal')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all flex items-center gap-1 ${
+                        feedbackTypeFilter === 'personal' ? 'bg-purple-600 text-white shadow-xs' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <span>🔒 Personal Support</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFeedbackTypeFilter('community')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all flex items-center gap-1 ${
+                        feedbackTypeFilter === 'community' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <span>👥 Community Wall</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-400 font-semibold text-[11px]">Sort By:</span>
+                  <select
+                    value={feedbackSortOrder}
+                    onChange={e => setFeedbackSortOrder(e.target.value)}
+                    className="px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:border-emerald-500 outline-none"
+                  >
+                    <option value="newest">⚡ Latest Message First (Realtime)</option>
+                    <option value="unanswered_first">⏳ Awaiting Reply First</option>
+                    <option value="oldest">📅 Oldest Inquiries First</option>
+                    <option value="name_asc">🔤 User Name (A → Z)</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -2061,20 +2283,73 @@ export default function AdminPanel() {
                                       🛡️ Admin Private Replies ({repliesList.length})
                                     </span>
                                     <div className="space-y-2">
-                                      {repliesList.map((rep, rIdx) => (
-                                        <div
-                                          key={rIdx}
-                                          className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-900/40 space-y-1"
-                                        >
-                                          <div className="flex items-center justify-between text-[10px] text-emerald-400/80 font-mono">
-                                            <span>Reply #{rIdx + 1}</span>
-                                            <span>{formatDateTime(rep.createdAt)}</span>
+                                      {repliesList.map((rep, rIdx) => {
+                                        const isEditingThis = editingReply?.feedbackId === item._id && editingReply?.replyIndex === rIdx;
+                                        const isActionBusy = actionLoadingId === `${item._id}_${rIdx}`;
+
+                                        return (
+                                          <div
+                                            key={rIdx}
+                                            className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-900/40 space-y-1.5"
+                                          >
+                                            <div className="flex items-center justify-between text-[10px] text-emerald-400/80 font-mono">
+                                              <span>Reply #{rIdx + 1}</span>
+                                              <div className="flex items-center gap-2">
+                                                <span>{formatDateTime(rep.createdAt)}</span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setEditingReply({ feedbackId: item._id, replyIndex: rIdx, text: rep.text || '' })}
+                                                  className="text-amber-400 hover:text-amber-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
+                                                  title="Edit this reply"
+                                                >
+                                                  ✏️ Edit
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  disabled={isActionBusy}
+                                                  onClick={() => handleDeleteReply(item._id, rIdx)}
+                                                  className="text-rose-400 hover:text-rose-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
+                                                  title="Delete this reply"
+                                                >
+                                                  🗑️ Delete
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            {isEditingThis ? (
+                                              <div className="space-y-2 pt-1">
+                                                <textarea
+                                                  rows={2}
+                                                  value={editingReply.text}
+                                                  onChange={e => setEditingReply(prev => ({ ...prev, text: e.target.value }))}
+                                                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-amber-500/80 focus:border-amber-400 text-xs text-white outline-none resize-y whitespace-pre-wrap"
+                                                />
+                                                <div className="flex items-center justify-end gap-2">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setEditingReply(null)}
+                                                    className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800"
+                                                  >
+                                                    Cancel
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    disabled={isActionBusy || !editingReply.text.trim()}
+                                                    onClick={() => handleEditReply(item._id, rIdx, editingReply.text)}
+                                                    className="px-3 py-1 rounded-md text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950"
+                                                  >
+                                                    {isActionBusy ? 'Saving…' : 'Save Changes'}
+                                                  </button>
+                                                </div>
+                                              </div>
+                                            ) : (
+                                              <div className="text-xs text-emerald-100 whitespace-pre-wrap break-words leading-relaxed">
+                                                {rep.text}
+                                              </div>
+                                            )}
                                           </div>
-                                          <div className="text-xs text-emerald-100 whitespace-pre-wrap break-words leading-relaxed">
-                                            {rep.text}
-                                          </div>
-                                        </div>
-                                      ))}
+                                        );
+                                      })}
                                     </div>
                                   </div>
                                 )}
@@ -2147,14 +2422,19 @@ export default function AdminPanel() {
                         ) : (
                           activeSelectedGroup.publicItems.map((item, idx) => {
                             const isBusy = actionLoadingId === item._id;
+                            const isReplied = Boolean(item.isReplied || item.adminReply || (item.adminReplies && item.adminReplies.length > 0));
+                            const repliesList = item.adminReplies && item.adminReplies.length > 0
+                              ? item.adminReplies
+                              : (item.adminReply ? [{ text: item.adminReply, createdAt: item.createdAt }] : []);
+                            const draftText = replyDrafts[item._id] || '';
 
                             return (
                               <div
                                 key={item._id}
-                                className="p-4 sm:p-5 rounded-2xl bg-slate-950/70 border border-slate-800 shadow-md space-y-3"
+                                className="p-4 sm:p-5 rounded-2xl bg-slate-950/70 border border-slate-800 shadow-md space-y-4"
                               >
-                                <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
-                                  <div className="flex items-center gap-2">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+                                  <div className="flex items-center gap-2 flex-wrap">
                                     <span className="text-xs font-bold text-blue-300">
                                       Community Post #{activeSelectedGroup.publicItems.length - idx}
                                     </span>
@@ -2163,30 +2443,175 @@ export default function AdminPanel() {
                                         ❤️ {item.likes.length} Likes
                                       </span>
                                     )}
+                                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                                      isReplied
+                                        ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800'
+                                        : 'bg-amber-950/80 text-amber-300 border border-amber-800 animate-pulse'
+                                    }`}>
+                                      {isReplied ? '✓ Replied / Resolved' : '⏳ Awaiting Reply'}
+                                    </span>
                                   </div>
-                                  <span className="text-[11px] font-mono text-slate-500">
-                                    {formatDateTime(item.createdAt)}
-                                  </span>
+
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[11px] font-mono text-slate-500">
+                                      {formatDateTime(item.createdAt)}
+                                    </span>
+                                    {/* Mark as Replied / Awaiting Toggle Button */}
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleToggleReplied(item._id, !isReplied)}
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
+                                        isReplied
+                                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
+                                          : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/30'
+                                      }`}
+                                      title={isReplied ? 'Mark as awaiting reply' : 'Clear awaiting badge'}
+                                    >
+                                      {isBusy ? (
+                                        <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                      ) : isReplied ? (
+                                        <><span>↩</span><span>Mark as Awaiting</span></>
+                                      ) : (
+                                        <><span>✓</span><span>Mark as Replied</span></>
+                                      )}
+                                    </button>
+                                  </div>
                                 </div>
 
-                                <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
-                                  {item.message}
+                                <div className="space-y-1">
+                                  <span className="text-[11px] font-semibold text-slate-400 block">
+                                    Public Feedback:
+                                  </span>
+                                  <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
+                                    {item.message}
+                                  </div>
                                 </div>
 
-                                <div className="flex items-center justify-between pt-1">
-                                  <span className="text-[11px] text-slate-500">
-                                    Public feedback is visible on the user community feed.
-                                  </span>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleDeleteFeedback(item._id, item.userName)}
-                                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-300 hover:text-white bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 transition-colors flex items-center gap-1"
-                                    title="Permanently remove post"
-                                  >
-                                    <span>🗑️</span>
-                                    <span>Delete Post</span>
-                                  </button>
+                                {/* Thread of Admin Replies for this post */}
+                                {repliesList.length > 0 && (
+                                  <div className="space-y-2 pt-1">
+                                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1">
+                                      🛡️ Admin Private Replies ({repliesList.length})
+                                    </span>
+                                    <div className="space-y-2">
+                                      {repliesList.map((rep, rIdx) => {
+                                        const isEditingThis = editingReply?.feedbackId === item._id && editingReply?.replyIndex === rIdx;
+                                        const isActionBusy = actionLoadingId === `${item._id}_${rIdx}`;
+
+                                        return (
+                                          <div
+                                            key={rIdx}
+                                            className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-900/40 space-y-1.5"
+                                          >
+                                            <div className="flex items-center justify-between text-[10px] text-emerald-400/80 font-mono">
+                                              <span>Reply #{rIdx + 1}</span>
+                                              <div className="flex items-center gap-2">
+                                                <span>{formatDateTime(rep.createdAt)}</span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setEditingReply({ feedbackId: item._id, replyIndex: rIdx, text: rep.text || '' })}
+                                                  className="text-amber-400 hover:text-amber-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
+                                                  title="Edit this reply"
+                                                >
+                                                  ✏️ Edit
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  disabled={isActionBusy}
+                                                  onClick={() => handleDeleteReply(item._id, rIdx)}
+                                                  className="text-rose-400 hover:text-rose-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
+                                                  title="Delete this reply"
+                                                >
+                                                  🗑️ Delete
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            {isEditingThis ? (
+                                              <div className="space-y-2 pt-1">
+                                                <textarea
+                                                  rows={2}
+                                                  value={editingReply.text}
+                                                  onChange={e => setEditingReply(prev => ({ ...prev, text: e.target.value }))}
+                                                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-amber-500/80 focus:border-amber-400 text-xs text-white outline-none resize-y whitespace-pre-wrap"
+                                                />
+                                                <div className="flex items-center justify-end gap-2">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setEditingReply(null)}
+                                                    className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800"
+                                                  >
+                                                    Cancel
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    disabled={isActionBusy || !editingReply.text.trim()}
+                                                    onClick={() => handleEditReply(item._id, rIdx, editingReply.text)}
+                                                    className="px-3 py-1 rounded-md text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950"
+                                                  >
+                                                    {isActionBusy ? 'Saving…' : 'Save Changes'}
+                                                  </button>
+                                                </div>
+                                              </div>
+                                            ) : (
+                                              <div className="text-xs text-emerald-100 whitespace-pre-wrap break-words leading-relaxed">
+                                                {rep.text}
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Reply Box directly from Community tab */}
+                                <div className="pt-2 space-y-2">
+                                  <label className="text-[11px] font-semibold text-slate-400 flex items-center justify-between">
+                                    <span className="flex items-center gap-1.5">
+                                      <span>💬</span>
+                                      <span>Reply Privately to this Post:</span>
+                                    </span>
+                                    <span className="text-emerald-400 text-[10px] font-medium">
+                                      🔒 Delivered directly into user's Personal Support feed
+                                    </span>
+                                  </label>
+
+                                  <div className="space-y-2">
+                                    <textarea
+                                      rows={2}
+                                      value={draftText}
+                                      onChange={(e) => setReplyDrafts(prev => ({ ...prev, [item._id]: e.target.value }))}
+                                      placeholder="Type your response to this community review... Will be sent to their Personal Support."
+                                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all resize-y whitespace-pre-wrap"
+                                    />
+                                    <div className="flex items-center justify-between gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleDeleteFeedback(item._id, item.userName)}
+                                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-300 hover:text-white bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 transition-colors flex items-center gap-1"
+                                        title="Permanently remove post"
+                                      >
+                                        <span>🗑️</span>
+                                        <span>Delete Post</span>
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        disabled={isBusy || !draftText.trim()}
+                                        onClick={() => handleReplyFeedback(item._id, item.userName)}
+                                        className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-40 flex items-center gap-1.5"
+                                      >
+                                        {isBusy ? (
+                                          <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                        ) : (
+                                          <><span>Send Reply to Personal ➔</span></>
+                                        )}
+                                      </button>
+                                    </div>
+                                  </div>
                                 </div>
                               </div>
                             );

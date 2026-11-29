@@ -361,6 +361,83 @@ router.post('/feedbacks/:id/reply', requireAdminAuth, async (req, res) => {
 });
 
 /**
+ * PUT /api/admin/feedbacks/:id/reply/:replyIndex
+ * Edit an existing admin reply in the thread.
+ */
+router.put('/feedbacks/:id/reply/:replyIndex', requireAdminAuth, async (req, res) => {
+  try {
+    const { id, replyIndex } = req.params;
+    const { reply } = req.body || {};
+    const cleanReply = String(reply || '').trim();
+    if (!cleanReply) {
+      return res.status(400).json({ error: 'Reply text cannot be empty.' });
+    }
+
+    const feedback = await db.Feedback.findById(id);
+    if (!feedback) {
+      return res.status(404).json({ error: 'Feedback message not found.' });
+    }
+
+    const idx = parseInt(replyIndex, 10);
+    if (Array.isArray(feedback.adminReplies) && feedback.adminReplies[idx]) {
+      feedback.adminReplies[idx].text = cleanReply;
+      feedback.adminReply = feedback.adminReplies[feedback.adminReplies.length - 1].text;
+    } else {
+      feedback.adminReply = cleanReply;
+      if (!Array.isArray(feedback.adminReplies)) feedback.adminReplies = [];
+      feedback.adminReplies.push({ text: cleanReply, createdAt: new Date() });
+    }
+
+    await feedback.save();
+    return res.json({
+      success: true,
+      message: 'Reply updated successfully.',
+      feedback
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * DELETE /api/admin/feedbacks/:id/reply/:replyIndex
+ * Delete a specific admin reply from the thread.
+ */
+router.delete('/feedbacks/:id/reply/:replyIndex', requireAdminAuth, async (req, res) => {
+  try {
+    const { id, replyIndex } = req.params;
+    const feedback = await db.Feedback.findById(id);
+    if (!feedback) {
+      return res.status(404).json({ error: 'Feedback message not found.' });
+    }
+
+    const idx = parseInt(replyIndex, 10);
+    if (Array.isArray(feedback.adminReplies) && feedback.adminReplies[idx]) {
+      feedback.adminReplies.splice(idx, 1);
+      feedback.adminReply = feedback.adminReplies.length > 0
+        ? feedback.adminReplies[feedback.adminReplies.length - 1].text
+        : '';
+    } else {
+      feedback.adminReply = '';
+    }
+
+    // If no replies left, keep isReplied state unless manually toggled or reset if no replies
+    if ((!feedback.adminReplies || feedback.adminReplies.length === 0) && !feedback.adminReply) {
+      feedback.isReplied = false;
+    }
+
+    await feedback.save();
+    return res.json({
+      success: true,
+      message: 'Reply deleted successfully.',
+      feedback
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * POST /api/admin/feedbacks/:id/toggle-replied
  * Marks a feedback inquiry as Replied / Resolved or toggles it.
  */

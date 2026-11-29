@@ -175,6 +175,12 @@ export const adminGetFeedbacks = (token) =>
 export const adminReplyFeedback = (token, id, reply) =>
   api.post(`/admin/feedbacks/${id}/reply`, { reply }, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
 
+export const adminEditFeedbackReply = (token, id, replyIndex, reply) =>
+  api.put(`/admin/feedbacks/${id}/reply/${replyIndex}`, { reply }, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
+export const adminDeleteFeedbackReply = (token, id, replyIndex) =>
+  api.delete(`/admin/feedbacks/${id}/reply/${replyIndex}`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
 export const adminToggleRepliedFeedback = (token, id, isReplied) =>
   api.post(`/admin/feedbacks/${id}/toggle-replied`, { isReplied }, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
 
