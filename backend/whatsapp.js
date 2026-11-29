@@ -790,23 +790,45 @@ async function _performInitWhatsApp(sessionId) {
       if (session.messageCache?.has(key.id)) {
         return session.messageCache.get(key.id);
       }
-      // 2. Database store lookup
-      const doc = await db.ScheduledMessage.findOne({ waMessageId: key.id }).lean();
-      if (doc) {
-        if (doc.rawMessage) {
-          try {
-            const raw = JSON.parse(doc.rawMessage, BufferJSON.reviver);
-            if (raw && typeof raw === 'object') {
-              if (raw.messageContextInfo?.messageSecret && typeof raw.messageContextInfo.messageSecret === 'string') {
-                raw.messageContextInfo.messageSecret = Buffer.from(raw.messageContextInfo.messageSecret, 'base64');
-              }
-              const protoMsg = proto.Message.fromObject(raw);
-              session.messageCache.set(key.id, protoMsg);
-              return protoMsg;
+
+      // Helper to revive raw message payload into proto.Message
+      const reviveProtoMsg = (rawStr) => {
+        try {
+          const raw = typeof rawStr === 'string' ? JSON.parse(rawStr, BufferJSON.reviver) : rawStr;
+          if (raw && typeof raw === 'object') {
+            if (raw.messageContextInfo?.messageSecret && typeof raw.messageContextInfo.messageSecret === 'string') {
+              raw.messageContextInfo.messageSecret = Buffer.from(raw.messageContextInfo.messageSecret, 'base64');
             }
-          } catch (err) {
-            console.error(`[WA] [${sessionId}] rawMessage deserialization error:`, err.message);
+            const protoMsg = proto.Message.fromObject(raw);
+            session.messageCache.set(key.id, protoMsg);
+            return protoMsg;
           }
+        } catch (err) {
+          console.error(`[WA] [${sessionId}] rawMessage deserialization error:`, err.message);
+        }
+        return null;
+      };
+
+      // 2. Database store lookup by primary waMessageId OR by key in rawMessageMap (for multi-media batches)
+      let doc = await db.ScheduledMessage.findOne({ waMessageId: key.id }).lean();
+      if (!doc) {
+        doc = await db.ScheduledMessage.findOne({ [`rawMessageMap.${key.id}`]: { $exists: true } }).lean();
+      }
+
+      if (doc) {
+        // Check rawMessageMap first for the specific item in a batch
+        if (doc.rawMessageMap) {
+          const mapVal = doc.rawMessageMap[key.id] || (typeof doc.rawMessageMap.get === 'function' && doc.rawMessageMap.get(key.id));
+          if (mapVal) {
+            const revived = reviveProtoMsg(mapVal);
+            if (revived) return revived;
+          }
+        }
+
+        // Fallback to primary rawMessage if this key matches waMessageId
+        if (doc.rawMessage && doc.waMessageId === key.id) {
+          const revived = reviveProtoMsg(doc.rawMessage);
+          if (revived) return revived;
         }
 
         if (doc.pollData && doc.pollData.question) {
@@ -1023,8 +1045,10 @@ async function _performInitWhatsApp(sessionId) {
         console.log(`[WA] [${sessionId}] Connected as: ${session.connectedProfile.name || session.connectedProfile.phone} (+${currentPhone})`);
 
         // Ensure fresh pre-keys so newly messaged personal contacts never see "Waiting for this message"
-        if (typeof sock.uploadPreKeys === 'function') {
-          sock.uploadPreKeys().catch(e => console.warn(`[WA] [${sessionId}] Pre-keys refresh:`, e.message));
+        if (typeof sock.uploadPreKeysToServerIfRequired === 'function') {
+          sock.uploadPreKeysToServerIfRequired().catch(e => console.warn(`[WA] [${sessionId}] Pre-keys check:`, e.message));
+        } else if (typeof sock.uploadPreKeys === 'function') {
+          sock.uploadPreKeys(30).catch(e => console.warn(`[WA] [${sessionId}] Pre-keys refresh:`, e.message));
         }
 
         // Enforce 1 WhatsApp Phone per User Account Link

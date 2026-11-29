@@ -687,6 +687,7 @@ const ScheduledMessageSchema = new mongoose.Schema({
   error: { type: String, default: null },
   waMessageId: { type: String, default: null },
   rawMessage: { type: String, default: null },
+  rawMessageMap: { type: Map, of: String, default: () => new Map() },
   createdAt: { type: Date, default: Date.now }
 });
 
@@ -694,6 +695,7 @@ ScheduledMessageSchema.index({ sessionId: 1, scheduledAt: 1 });
 ScheduledMessageSchema.index({ sessionId: 1, createdAt: -1 });
 ScheduledMessageSchema.index({ status: 1, scheduledAt: 1 });
 ScheduledMessageSchema.index({ waMessageId: 1 });
+ScheduledMessageSchema.index({ 'rawMessageMap.$**': 1 });
 
 const ScheduledMessage = mongoose.model('ScheduledMessage', ScheduledMessageSchema);
 

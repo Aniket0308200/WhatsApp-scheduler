@@ -85,6 +85,7 @@ async function processAllDueMessages() {
 
           try {
             let lastResult = null;
+            const batchRawMessages = {};
 
             // Personalize smart name variables ({Name}, {FirstName})
             const recipientDisplayName = (msg.recipient_name && !msg.recipient_name.includes('@')) ? msg.recipient_name : '';
@@ -116,8 +117,10 @@ async function processAllDueMessages() {
 
                 lastResult = await Promise.race([sendPromise, timeoutPromise]);
 
-                if (lastResult?.id && lastResult?.message) {
-                  whatsapp.cacheMessage(effectiveSessionId, lastResult.id, lastResult.message);
+                const itemWaId = lastResult?.id || lastResult?.key?.id;
+                if (itemWaId && lastResult?.message) {
+                  whatsapp.cacheMessage(effectiveSessionId, itemWaId, lastResult.message);
+                  batchRawMessages[itemWaId] = JSON.stringify(lastResult.message, BufferJSON.replacer);
                 }
 
                 // Small delay between items to ensure order & avoid socket congestion
@@ -144,19 +147,21 @@ async function processAllDueMessages() {
 
               lastResult = await Promise.race([sendPromise, timeoutPromise]);
 
-              if (lastResult?.id && lastResult?.message) {
-                whatsapp.cacheMessage(effectiveSessionId, lastResult.id, lastResult.message);
+              const singleWaId = lastResult?.id || lastResult?.key?.id;
+              if (singleWaId && lastResult?.message) {
+                whatsapp.cacheMessage(effectiveSessionId, singleWaId, lastResult.message);
+                batchRawMessages[singleWaId] = JSON.stringify(lastResult.message, BufferJSON.replacer);
               }
             }
 
             const waId = lastResult?.id || lastResult?.key?.id || null;
             const rawMsg = lastResult?.message ? JSON.stringify(lastResult.message, BufferJSON.replacer) : null;
-            // Atomically mark as sent and store WhatsApp message id and full raw message payload
+            // Atomically mark as sent and store WhatsApp message id, full raw message, and map of all batch items
             await db.ScheduledMessage.updateOne(
               { _id: msg.id },
-              { $set: { status: 'sent', waMessageId: waId, rawMessage: rawMsg, error: null } }
+              { $set: { status: 'sent', waMessageId: waId, rawMessage: rawMsg, rawMessageMap: batchRawMessages, error: null } }
             );
-            console.log(`[Scheduler] [${sessionId}] ✓ #${msg.id} sent to +${msg.phone} (waId: ${waId})`);
+            console.log(`[Scheduler] [${sessionId}] ✓ #${msg.id} sent to +${msg.phone} (waId: ${waId}, items: ${Object.keys(batchRawMessages).length})`);
           } catch (err) {
             const errMsg = err?.message || String(err) || 'Unknown send error';
             console.error(`[Scheduler] [${sessionId}] ✗ #${msg.id} FAILED: ${errMsg}`);
