@@ -2148,545 +2148,6 @@ export default function AdminPanel() {
                 </div>
               );
             })()}
-
-            {/* ── User Conversation Detail Modal ─────────────────────────────── */}
-            {activeSelectedGroup && (
-              <div className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fadeIn">
-                <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden">
-                  
-                  {/* Modal Header */}
-                  <div className="p-4 sm:p-5 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center font-black text-white text-base shrink-0 uppercase shadow-lg shadow-emerald-500/20">
-                        {activeSelectedGroup.userName.charAt(0) || 'U'}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-base font-black text-white truncate">
-                            {activeSelectedGroup.userName}
-                          </h3>
-                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
-                            activeSelectedGroup.hasUnreplied
-                              ? 'bg-amber-950/80 text-amber-300 border border-amber-800 animate-pulse'
-                              : 'bg-emerald-950/80 text-emerald-300 border border-emerald-800'
-                          }`}>
-                            {activeSelectedGroup.hasUnreplied ? '⏳ Awaiting Reply' : '✓ Replied / Resolved'}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 font-mono truncate">
-                          User ID: {activeSelectedGroup.userId}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {activeSelectedGroup.hasUnreplied && (
-                        <button
-                          type="button"
-                          disabled={actionLoadingId === 'bulk_reply_' + activeSelectedGroup.userId}
-                          onClick={() => handleMarkAllUserMessagesReplied(activeSelectedGroup)}
-                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 transition-all flex items-center gap-1.5 shrink-0"
-                          title="Mark all messages from this user as replied/resolved"
-                        >
-                          {actionLoadingId === 'bulk_reply_' + activeSelectedGroup.userId ? (
-                            <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                          ) : (
-                            <>
-                              <span>✓</span>
-                              <span>Mark All as Replied</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setSelectedUserGroup(null)}
-                        className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors text-sm font-bold shrink-0"
-                        title="Close modal"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Tabs: Personal Support vs Community Feedback */}
-                  <div className="px-4 sm:px-6 pt-3 pb-2 bg-slate-950/40 border-b border-slate-800 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setGroupModalTab('personal')}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                        groupModalTab === 'personal'
-                          ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-                          : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <span>🔒 Personal Support</span>
-                      <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
-                        groupModalTab === 'personal' ? 'bg-purple-800 text-white' : 'bg-slate-800 text-slate-400'
-                      }`}>
-                        {activeSelectedGroup.personalItems.length}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setGroupModalTab('community')}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                        groupModalTab === 'community'
-                          ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
-                          : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <span>👥 Community Feedback</span>
-                      <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
-                        groupModalTab === 'community' ? 'bg-blue-800 text-white' : 'bg-slate-800 text-slate-400'
-                      }`}>
-                        {activeSelectedGroup.publicItems.length}
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* Modal Body / Scrollable Content */}
-                  <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 custom-scrollbar">
-                    
-                    {/* TAB 1: PERSONAL SUPPORT THREAD */}
-                    {groupModalTab === 'personal' && (
-                      <div className="space-y-4">
-                        {activeSelectedGroup.personalItems.length === 0 ? (
-                          <div className="p-8 text-center bg-slate-950/50 border border-slate-800/80 rounded-2xl space-y-1">
-                            <span className="text-2xl">📭</span>
-                            <h5 className="text-xs font-bold text-slate-300">No Personal Support Tickets</h5>
-                            <p className="text-[11px] text-slate-500">
-                              This user hasn't submitted private support queries yet. Check Community Feedback for public reviews.
-                            </p>
-                          </div>
-                        ) : (
-                          activeSelectedGroup.personalItems.map((item, idx) => {
-                            const isBusy = actionLoadingId === item._id;
-                            const isReplied = Boolean(item.isReplied || item.adminReply || (item.adminReplies && item.adminReplies.length > 0));
-                            const repliesList = item.adminReplies && item.adminReplies.length > 0
-                              ? item.adminReplies
-                              : (item.adminReply ? [{ text: item.adminReply, createdAt: item.createdAt }] : []);
-                            const draftText = replyDrafts[item._id] || '';
-
-                            return (
-                              <div
-                                key={item._id}
-                                className="p-4 sm:p-5 rounded-2xl bg-slate-950/70 border border-slate-800 shadow-md space-y-4"
-                              >
-                                {/* Inquiry Header */}
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-xs font-bold text-purple-300">
-                                      Ticket #{activeSelectedGroup.personalItems.length - idx}
-                                    </span>
-                                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
-                                      isReplied
-                                        ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800'
-                                        : 'bg-amber-950/80 text-amber-300 border border-amber-800 animate-pulse'
-                                    }`}>
-                                      {isReplied ? '✓ Replied / Resolved' : '⏳ Awaiting Reply'}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-[11px] font-mono text-slate-500">
-                                      {formatDateTime(item.createdAt)}
-                                    </span>
-                                    {/* Mark as Replied / Awaiting Toggle Button */}
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleToggleReplied(item._id, !isReplied)}
-                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
-                                        isReplied
-                                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
-                                          : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/30'
-                                      }`}
-                                      title={isReplied ? 'Mark as awaiting reply' : 'Clear awaiting badge'}
-                                    >
-                                      {isBusy ? (
-                                        <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                      ) : isReplied ? (
-                                        <><span>↩</span><span>Mark as Awaiting</span></>
-                                      ) : (
-                                        <><span>✓</span><span>Mark as Replied</span></>
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {/* User's Message */}
-                                <div className="space-y-1">
-                                  <span className="text-[11px] font-semibold text-slate-400 block">
-                                    User Inquiry:
-                                  </span>
-                                  <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
-                                    {item.message}
-                                  </div>
-                                </div>
-
-                                {/* Thread of Admin Replies */}
-                                {repliesList.length > 0 && (
-                                  <div className="space-y-2 pt-1">
-                                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1">
-                                      🛡️ Admin Private Replies ({repliesList.length})
-                                    </span>
-                                    <div className="space-y-2">
-                                      {repliesList.map((rep, rIdx) => {
-                                        const isEditingThis = editingReply?.feedbackId === item._id && editingReply?.replyIndex === rIdx;
-                                        const isActionBusy = actionLoadingId === `${item._id}_${rIdx}`;
-
-                                        return (
-                                          <div
-                                            key={rIdx}
-                                            className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-900/40 space-y-1.5"
-                                          >
-                                            <div className="flex items-center justify-between text-[10px] text-emerald-400/80 font-mono">
-                                              <span>Reply #{rIdx + 1}</span>
-                                              <div className="flex items-center gap-2">
-                                                <span>{formatDateTime(rep.createdAt)}</span>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => setEditingReply({ feedbackId: item._id, replyIndex: rIdx, text: rep.text || '' })}
-                                                  className="text-amber-400 hover:text-amber-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
-                                                  title="Edit this reply"
-                                                >
-                                                  ✏️ Edit
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  disabled={isActionBusy}
-                                                  onClick={() => handleDeleteReply(item._id, rIdx)}
-                                                  className="text-rose-400 hover:text-rose-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
-                                                  title="Delete this reply"
-                                                >
-                                                  🗑️ Delete
-                                                </button>
-                                              </div>
-                                            </div>
-
-                                            {isEditingThis ? (
-                                              <div className="space-y-2 pt-1">
-                                                <textarea
-                                                  rows={2}
-                                                  value={editingReply.text}
-                                                  onChange={e => setEditingReply(prev => ({ ...prev, text: e.target.value }))}
-                                                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-amber-500/80 focus:border-amber-400 text-xs text-white outline-none resize-y whitespace-pre-wrap"
-                                                />
-                                                <div className="flex items-center justify-end gap-2">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => setEditingReply(null)}
-                                                    className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800"
-                                                  >
-                                                    Cancel
-                                                  </button>
-                                                  <button
-                                                    type="button"
-                                                    disabled={isActionBusy || !editingReply.text.trim()}
-                                                    onClick={() => handleEditReply(item._id, rIdx, editingReply.text)}
-                                                    className="px-3 py-1 rounded-md text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950"
-                                                  >
-                                                    {isActionBusy ? 'Saving…' : 'Save Changes'}
-                                                  </button>
-                                                </div>
-                                              </div>
-                                            ) : (
-                                              <div className="text-xs text-emerald-100 whitespace-pre-wrap break-words leading-relaxed">
-                                                {rep.text}
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                )}
-
-                                {/* Send New Reply Box */}
-                                <div className="pt-2 space-y-2">
-                                  <label className="text-[11px] font-semibold text-slate-400 flex items-center justify-between">
-                                    <span className="flex items-center gap-1.5">
-                                      <span>💬</span>
-                                      <span>Send Private Reply:</span>
-                                    </span>
-                                    <span className="text-emerald-400 text-[10px] font-medium">
-                                      Supports multiline text, paragraphs & bullets
-                                    </span>
-                                  </label>
-
-                                  <div className="space-y-2">
-                                    <textarea
-                                      rows={3}
-                                      value={draftText}
-                                      onChange={(e) => setReplyDrafts(prev => ({ ...prev, [item._id]: e.target.value }))}
-                                      placeholder="Type your reply here... Press Shift+Enter for new line or format with bullet points."
-                                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all resize-y whitespace-pre-wrap"
-                                    />
-                                    <div className="flex items-center justify-between gap-2">
-                                      <button
-                                        type="button"
-                                        disabled={isBusy}
-                                        onClick={() => handleDeleteFeedback(item._id, item.userName)}
-                                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-300 hover:text-white bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 transition-colors flex items-center gap-1"
-                                        title="Permanently remove inquiry"
-                                      >
-                                        <span>🗑️</span>
-                                        <span>Delete</span>
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        disabled={isBusy || !draftText.trim()}
-                                        onClick={() => handleReplyFeedback(item._id, item.userName)}
-                                        className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-40 flex items-center gap-1.5"
-                                      >
-                                        {isBusy ? (
-                                          <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                        ) : (
-                                          <><span>Send Reply ➔</span></>
-                                        )}
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    )}
-
-                    {/* TAB 2: COMMUNITY FEEDBACK THREAD */}
-                    {groupModalTab === 'community' && (
-                      <div className="space-y-4">
-                        {activeSelectedGroup.publicItems.length === 0 ? (
-                          <div className="p-8 text-center bg-slate-950/50 border border-slate-800/80 rounded-2xl space-y-1">
-                            <span className="text-2xl">👥</span>
-                            <h5 className="text-xs font-bold text-slate-300">No Community Feedback Posts</h5>
-                            <p className="text-[11px] text-slate-500">
-                              This user hasn't posted public feedback in the community wall yet.
-                            </p>
-                          </div>
-                        ) : (
-                          activeSelectedGroup.publicItems.map((item, idx) => {
-                            const isBusy = actionLoadingId === item._id;
-                            const isReplied = Boolean(item.isReplied || item.adminReply || (item.adminReplies && item.adminReplies.length > 0));
-                            const repliesList = item.adminReplies && item.adminReplies.length > 0
-                              ? item.adminReplies
-                              : (item.adminReply ? [{ text: item.adminReply, createdAt: item.createdAt }] : []);
-                            const draftText = replyDrafts[item._id] || '';
-
-                            return (
-                              <div
-                                key={item._id}
-                                className="p-4 sm:p-5 rounded-2xl bg-slate-950/70 border border-slate-800 shadow-md space-y-4"
-                              >
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-xs font-bold text-blue-300">
-                                      Community Post #{activeSelectedGroup.publicItems.length - idx}
-                                    </span>
-                                    {item.likes?.length > 0 && (
-                                      <span className="text-pink-400 font-semibold text-xs flex items-center gap-1">
-                                        ❤️ {item.likes.length} Likes
-                                      </span>
-                                    )}
-                                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
-                                      isReplied
-                                        ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800'
-                                        : 'bg-amber-950/80 text-amber-300 border border-amber-800 animate-pulse'
-                                    }`}>
-                                      {isReplied ? '✓ Replied / Resolved' : '⏳ Awaiting Reply'}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-[11px] font-mono text-slate-500">
-                                      {formatDateTime(item.createdAt)}
-                                    </span>
-                                    {/* Mark as Replied / Awaiting Toggle Button */}
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleToggleReplied(item._id, !isReplied)}
-                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
-                                        isReplied
-                                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
-                                          : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/30'
-                                      }`}
-                                      title={isReplied ? 'Mark as awaiting reply' : 'Clear awaiting badge'}
-                                    >
-                                      {isBusy ? (
-                                        <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                      ) : isReplied ? (
-                                        <><span>↩</span><span>Mark as Awaiting</span></>
-                                      ) : (
-                                        <><span>✓</span><span>Mark as Replied</span></>
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-
-                                <div className="space-y-1">
-                                  <span className="text-[11px] font-semibold text-slate-400 block">
-                                    Public Feedback:
-                                  </span>
-                                  <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
-                                    {item.message}
-                                  </div>
-                                </div>
-
-                                {/* Thread of Admin Replies for this post */}
-                                {repliesList.length > 0 && (
-                                  <div className="space-y-2 pt-1">
-                                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1">
-                                      🛡️ Admin Private Replies ({repliesList.length})
-                                    </span>
-                                    <div className="space-y-2">
-                                      {repliesList.map((rep, rIdx) => {
-                                        const isEditingThis = editingReply?.feedbackId === item._id && editingReply?.replyIndex === rIdx;
-                                        const isActionBusy = actionLoadingId === `${item._id}_${rIdx}`;
-
-                                        return (
-                                          <div
-                                            key={rIdx}
-                                            className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-900/40 space-y-1.5"
-                                          >
-                                            <div className="flex items-center justify-between text-[10px] text-emerald-400/80 font-mono">
-                                              <span>Reply #{rIdx + 1}</span>
-                                              <div className="flex items-center gap-2">
-                                                <span>{formatDateTime(rep.createdAt)}</span>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => setEditingReply({ feedbackId: item._id, replyIndex: rIdx, text: rep.text || '' })}
-                                                  className="text-amber-400 hover:text-amber-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
-                                                  title="Edit this reply"
-                                                >
-                                                  ✏️ Edit
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  disabled={isActionBusy}
-                                                  onClick={() => handleDeleteReply(item._id, rIdx)}
-                                                  className="text-rose-400 hover:text-rose-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
-                                                  title="Delete this reply"
-                                                >
-                                                  🗑️ Delete
-                                                </button>
-                                              </div>
-                                            </div>
-
-                                            {isEditingThis ? (
-                                              <div className="space-y-2 pt-1">
-                                                <textarea
-                                                  rows={2}
-                                                  value={editingReply.text}
-                                                  onChange={e => setEditingReply(prev => ({ ...prev, text: e.target.value }))}
-                                                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-amber-500/80 focus:border-amber-400 text-xs text-white outline-none resize-y whitespace-pre-wrap"
-                                                />
-                                                <div className="flex items-center justify-end gap-2">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => setEditingReply(null)}
-                                                    className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800"
-                                                  >
-                                                    Cancel
-                                                  </button>
-                                                  <button
-                                                    type="button"
-                                                    disabled={isActionBusy || !editingReply.text.trim()}
-                                                    onClick={() => handleEditReply(item._id, rIdx, editingReply.text)}
-                                                    className="px-3 py-1 rounded-md text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950"
-                                                  >
-                                                    {isActionBusy ? 'Saving…' : 'Save Changes'}
-                                                  </button>
-                                                </div>
-                                              </div>
-                                            ) : (
-                                              <div className="text-xs text-emerald-100 whitespace-pre-wrap break-words leading-relaxed">
-                                                {rep.text}
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                )}
-
-                                {/* Reply Box directly from Community tab */}
-                                <div className="pt-2 space-y-2">
-                                  <label className="text-[11px] font-semibold text-slate-400 flex items-center justify-between">
-                                    <span className="flex items-center gap-1.5">
-                                      <span>💬</span>
-                                      <span>Reply Privately to this Post:</span>
-                                    </span>
-                                    <span className="text-emerald-400 text-[10px] font-medium">
-                                      🔒 Delivered directly into user's Personal Support feed
-                                    </span>
-                                  </label>
-
-                                  <div className="space-y-2">
-                                    <textarea
-                                      rows={2}
-                                      value={draftText}
-                                      onChange={(e) => setReplyDrafts(prev => ({ ...prev, [item._id]: e.target.value }))}
-                                      placeholder="Type your response to this community review... Will be sent to their Personal Support."
-                                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all resize-y whitespace-pre-wrap"
-                                    />
-                                    <div className="flex items-center justify-between gap-2">
-                                      <button
-                                        type="button"
-                                        disabled={isBusy}
-                                        onClick={() => handleDeleteFeedback(item._id, item.userName)}
-                                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-300 hover:text-white bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 transition-colors flex items-center gap-1"
-                                        title="Permanently remove post"
-                                      >
-                                        <span>🗑️</span>
-                                        <span>Delete Post</span>
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        disabled={isBusy || !draftText.trim()}
-                                        onClick={() => handleReplyFeedback(item._id, item.userName)}
-                                        className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-40 flex items-center gap-1.5"
-                                      >
-                                        {isBusy ? (
-                                          <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                        ) : (
-                                          <><span>Send Reply to Personal ➔</span></>
-                                        )}
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Modal Footer */}
-                  <div className="p-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
-                    <span className="text-xs text-slate-500">
-                      Replies sent here go straight to {activeSelectedGroup.userName}'s Personal Support tab with instant notification.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUserGroup(null)}
-                      className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
-                    >
-                      Close
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -2697,6 +2158,550 @@ export default function AdminPanel() {
           <AdminAnalyticsTab token={token} />
         )}
       </main>
+
+      {/* ── User Conversation Detail Modal (Full Viewport Coverage) ─────── */}
+      {activeSelectedGroup && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md animate-fadeIn"
+          onClick={() => setSelectedUserGroup(null)}
+        >
+          <div
+            className="relative w-full max-w-4xl max-h-[92vh] flex flex-col bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="p-4 sm:p-5 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center font-black text-white text-base shrink-0 uppercase shadow-lg shadow-emerald-500/20">
+                  {activeSelectedGroup.userName.charAt(0) || 'U'}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-base font-black text-white truncate">
+                      {activeSelectedGroup.userName}
+                    </h3>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                      activeSelectedGroup.hasUnreplied
+                        ? 'bg-amber-950/80 text-amber-300 border border-amber-800 animate-pulse'
+                        : 'bg-emerald-950/80 text-emerald-300 border border-emerald-800'
+                    }`}>
+                      {activeSelectedGroup.hasUnreplied ? '⏳ Awaiting Reply' : '✓ Replied / Resolved'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 font-mono truncate">
+                    User ID: {activeSelectedGroup.userId}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {activeSelectedGroup.hasUnreplied && (
+                  <button
+                    type="button"
+                    disabled={actionLoadingId === 'bulk_reply_' + activeSelectedGroup.userId}
+                    onClick={() => handleMarkAllUserMessagesReplied(activeSelectedGroup)}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 transition-all flex items-center gap-1.5 shrink-0"
+                    title="Mark all messages from this user as replied/resolved"
+                  >
+                    {actionLoadingId === 'bulk_reply_' + activeSelectedGroup.userId ? (
+                      <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>✓</span>
+                        <span>Mark All as Replied</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedUserGroup(null)}
+                  className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors text-sm font-bold shrink-0"
+                  title="Close modal"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Tabs: Personal Support vs Community Feedback */}
+            <div className="px-4 sm:px-6 pt-3 pb-2 bg-slate-950/40 border-b border-slate-800 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setGroupModalTab('personal')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                  groupModalTab === 'personal'
+                    ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
+                    : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span>🔒 Personal Support</span>
+                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                  groupModalTab === 'personal' ? 'bg-purple-800 text-white' : 'bg-slate-800 text-slate-400'
+                }`}>
+                  {activeSelectedGroup.personalItems.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setGroupModalTab('community')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                  groupModalTab === 'community'
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                    : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span>👥 Community Feedback</span>
+                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                  groupModalTab === 'community' ? 'bg-blue-800 text-white' : 'bg-slate-800 text-slate-400'
+                }`}>
+                  {activeSelectedGroup.publicItems.length}
+                </span>
+              </button>
+            </div>
+
+            {/* Modal Body / Scrollable Content */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 custom-scrollbar">
+              
+              {/* TAB 1: PERSONAL SUPPORT THREAD */}
+              {groupModalTab === 'personal' && (
+                <div className="space-y-4">
+                  {activeSelectedGroup.personalItems.length === 0 ? (
+                    <div className="p-8 text-center bg-slate-950/50 border border-slate-800/80 rounded-2xl space-y-1">
+                      <span className="text-2xl">📭</span>
+                      <h5 className="text-xs font-bold text-slate-300">No Personal Support Tickets</h5>
+                      <p className="text-[11px] text-slate-500">
+                        This user hasn't submitted private support queries yet. Check Community Feedback for public reviews.
+                      </p>
+                    </div>
+                  ) : (
+                    activeSelectedGroup.personalItems.map((item, idx) => {
+                      const isBusy = actionLoadingId === item._id;
+                      const isReplied = Boolean(item.isReplied || item.adminReply || (item.adminReplies && item.adminReplies.length > 0));
+                      const repliesList = item.adminReplies && item.adminReplies.length > 0
+                        ? item.adminReplies
+                        : (item.adminReply ? [{ text: item.adminReply, createdAt: item.createdAt }] : []);
+                      const draftText = replyDrafts[item._id] || '';
+
+                      return (
+                        <div
+                          key={item._id}
+                          className="p-4 sm:p-5 rounded-2xl bg-slate-950/70 border border-slate-800 shadow-md space-y-4"
+                        >
+                          {/* Inquiry Header */}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-purple-300">
+                                Ticket #{activeSelectedGroup.personalItems.length - idx}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                                isReplied
+                                  ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800'
+                                  : 'bg-amber-950/80 text-amber-300 border border-amber-800 animate-pulse'
+                              }`}>
+                                {isReplied ? '✓ Replied / Resolved' : '⏳ Awaiting Reply'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] font-mono text-slate-500">
+                                {formatDateTime(item.createdAt)}
+                              </span>
+                              {/* Mark as Replied / Awaiting Toggle Button */}
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleToggleReplied(item._id, !isReplied)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
+                                  isReplied
+                                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
+                                    : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/30'
+                                }`}
+                                title={isReplied ? 'Mark as awaiting reply' : 'Clear awaiting badge'}
+                              >
+                                {isBusy ? (
+                                  <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                ) : isReplied ? (
+                                  <><span>↩</span><span>Mark as Awaiting</span></>
+                                ) : (
+                                  <><span>✓</span><span>Mark as Replied</span></>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* User's Message */}
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-semibold text-slate-400 block">
+                              User Inquiry:
+                            </span>
+                            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
+                              {item.message}
+                            </div>
+                          </div>
+
+                          {/* Thread of Admin Replies */}
+                          {repliesList.length > 0 && (
+                            <div className="space-y-2 pt-1">
+                              <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1">
+                                🛡️ Admin Private Replies ({repliesList.length})
+                              </span>
+                              <div className="space-y-2">
+                                {repliesList.map((rep, rIdx) => {
+                                  const isEditingThis = editingReply?.feedbackId === item._id && editingReply?.replyIndex === rIdx;
+                                  const isActionBusy = actionLoadingId === `${item._id}_${rIdx}`;
+
+                                  return (
+                                    <div
+                                      key={rIdx}
+                                      className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-900/40 space-y-1.5"
+                                    >
+                                      <div className="flex items-center justify-between text-[10px] text-emerald-400/80 font-mono">
+                                        <span>Reply #{rIdx + 1}</span>
+                                        <div className="flex items-center gap-2">
+                                          <span>{formatDateTime(rep.createdAt)}</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingReply({ feedbackId: item._id, replyIndex: rIdx, text: rep.text || '' })}
+                                            className="text-amber-400 hover:text-amber-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
+                                            title="Edit this reply"
+                                          >
+                                            ✏️ Edit
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={isActionBusy}
+                                            onClick={() => handleDeleteReply(item._id, rIdx)}
+                                            className="text-rose-400 hover:text-rose-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
+                                            title="Delete this reply"
+                                          >
+                                            🗑️ Delete
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {isEditingThis ? (
+                                        <div className="space-y-2 pt-1">
+                                          <textarea
+                                            rows={2}
+                                            value={editingReply.text}
+                                            onChange={e => setEditingReply(prev => ({ ...prev, text: e.target.value }))}
+                                            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-amber-500/80 focus:border-amber-400 text-xs text-white outline-none resize-y whitespace-pre-wrap"
+                                          />
+                                          <div className="flex items-center justify-end gap-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingReply(null)}
+                                              className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800"
+                                            >
+                                              Cancel
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isActionBusy || !editingReply.text.trim()}
+                                              onClick={() => handleEditReply(item._id, rIdx, editingReply.text)}
+                                              className="px-3 py-1 rounded-md text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950"
+                                            >
+                                              {isActionBusy ? 'Saving…' : 'Save Changes'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <div className="text-xs text-emerald-100 whitespace-pre-wrap break-words leading-relaxed">
+                                          {rep.text}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Send New Reply Box */}
+                          <div className="pt-2 space-y-2">
+                            <label className="text-[11px] font-semibold text-slate-400 flex items-center justify-between">
+                              <span className="flex items-center gap-1.5">
+                                <span>💬</span>
+                                <span>Send Private Reply:</span>
+                              </span>
+                              <span className="text-emerald-400 text-[10px] font-medium">
+                                Supports multiline text, paragraphs & bullets
+                              </span>
+                            </label>
+
+                            <div className="space-y-2">
+                              <textarea
+                                rows={3}
+                                value={draftText}
+                                onChange={(e) => setReplyDrafts(prev => ({ ...prev, [item._id]: e.target.value }))}
+                                placeholder="Type your reply here... Press Shift+Enter for new line or format with bullet points."
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all resize-y whitespace-pre-wrap"
+                              />
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleDeleteFeedback(item._id, item.userName)}
+                                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-300 hover:text-white bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 transition-colors flex items-center gap-1"
+                                  title="Permanently remove inquiry"
+                                >
+                                  <span>🗑️</span>
+                                  <span>Delete</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isBusy || !draftText.trim()}
+                                  onClick={() => handleReplyFeedback(item._id, item.userName)}
+                                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-40 flex items-center gap-1.5"
+                                >
+                                  {isBusy ? (
+                                    <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                  ) : (
+                                    <><span>Send Reply ➔</span></>
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* TAB 2: COMMUNITY FEEDBACK THREAD */}
+              {groupModalTab === 'community' && (
+                <div className="space-y-4">
+                  {activeSelectedGroup.publicItems.length === 0 ? (
+                    <div className="p-8 text-center bg-slate-950/50 border border-slate-800/80 rounded-2xl space-y-1">
+                      <span className="text-2xl">👥</span>
+                      <h5 className="text-xs font-bold text-slate-300">No Community Feedback Posts</h5>
+                      <p className="text-[11px] text-slate-500">
+                        This user hasn't posted public feedback in the community wall yet.
+                      </p>
+                    </div>
+                  ) : (
+                    activeSelectedGroup.publicItems.map((item, idx) => {
+                      const isBusy = actionLoadingId === item._id;
+                      const isReplied = Boolean(item.isReplied || item.adminReply || (item.adminReplies && item.adminReplies.length > 0));
+                      const repliesList = item.adminReplies && item.adminReplies.length > 0
+                        ? item.adminReplies
+                        : (item.adminReply ? [{ text: item.adminReply, createdAt: item.createdAt }] : []);
+                      const draftText = replyDrafts[item._id] || '';
+
+                      return (
+                        <div
+                          key={item._id}
+                          className="p-4 sm:p-5 rounded-2xl bg-slate-950/70 border border-slate-800 shadow-md space-y-4"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-blue-300">
+                                Community Post #{activeSelectedGroup.publicItems.length - idx}
+                              </span>
+                              {item.likes?.length > 0 && (
+                                <span className="text-pink-400 font-semibold text-xs flex items-center gap-1">
+                                  ❤️ {item.likes.length} Likes
+                                </span>
+                              )}
+                              <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                                isReplied
+                                  ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800'
+                                  : 'bg-amber-950/80 text-amber-300 border border-amber-800 animate-pulse'
+                              }`}>
+                                {isReplied ? '✓ Replied / Resolved' : '⏳ Awaiting Reply'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] font-mono text-slate-500">
+                                {formatDateTime(item.createdAt)}
+                              </span>
+                              {/* Mark as Replied / Awaiting Toggle Button */}
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleToggleReplied(item._id, !isReplied)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 ${
+                                  isReplied
+                                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
+                                    : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/30'
+                                }`}
+                                title={isReplied ? 'Mark as awaiting reply' : 'Clear awaiting badge'}
+                              >
+                                {isBusy ? (
+                                  <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                ) : isReplied ? (
+                                  <><span>↩</span><span>Mark as Awaiting</span></>
+                                ) : (
+                                  <><span>✓</span><span>Mark as Replied</span></>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-semibold text-slate-400 block">
+                              Public Feedback:
+                            </span>
+                            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
+                              {item.message}
+                            </div>
+                          </div>
+
+                          {/* Thread of Admin Replies for this post */}
+                          {repliesList.length > 0 && (
+                            <div className="space-y-2 pt-1">
+                              <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1">
+                                🛡️ Admin Private Replies ({repliesList.length})
+                              </span>
+                              <div className="space-y-2">
+                                {repliesList.map((rep, rIdx) => {
+                                  const isEditingThis = editingReply?.feedbackId === item._id && editingReply?.replyIndex === rIdx;
+                                  const isActionBusy = actionLoadingId === `${item._id}_${rIdx}`;
+
+                                  return (
+                                    <div
+                                      key={rIdx}
+                                      className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-900/40 space-y-1.5"
+                                    >
+                                      <div className="flex items-center justify-between text-[10px] text-emerald-400/80 font-mono">
+                                        <span>Reply #{rIdx + 1}</span>
+                                        <div className="flex items-center gap-2">
+                                          <span>{formatDateTime(rep.createdAt)}</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingReply({ feedbackId: item._id, replyIndex: rIdx, text: rep.text || '' })}
+                                            className="text-amber-400 hover:text-amber-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
+                                            title="Edit this reply"
+                                          >
+                                            ✏️ Edit
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={isActionBusy}
+                                            onClick={() => handleDeleteReply(item._id, rIdx)}
+                                            className="text-rose-400 hover:text-rose-300 font-semibold px-1 rounded hover:bg-slate-800 transition-colors"
+                                            title="Delete this reply"
+                                          >
+                                            🗑️ Delete
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {isEditingThis ? (
+                                        <div className="space-y-2 pt-1">
+                                          <textarea
+                                            rows={2}
+                                            value={editingReply.text}
+                                            onChange={e => setEditingReply(prev => ({ ...prev, text: e.target.value }))}
+                                            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-amber-500/80 focus:border-amber-400 text-xs text-white outline-none resize-y whitespace-pre-wrap"
+                                          />
+                                          <div className="flex items-center justify-end gap-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingReply(null)}
+                                              className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white bg-slate-800"
+                                            >
+                                              Cancel
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isActionBusy || !editingReply.text.trim()}
+                                              onClick={() => handleEditReply(item._id, rIdx, editingReply.text)}
+                                              className="px-3 py-1 rounded-md text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950"
+                                            >
+                                              {isActionBusy ? 'Saving…' : 'Save Changes'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <div className="text-xs text-emerald-100 whitespace-pre-wrap break-words leading-relaxed">
+                                          {rep.text}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Reply Box directly from Community tab */}
+                          <div className="pt-2 space-y-2">
+                            <label className="text-[11px] font-semibold text-slate-400 flex items-center justify-between">
+                              <span className="flex items-center gap-1.5">
+                                <span>💬</span>
+                                <span>Reply Privately to this Post:</span>
+                              </span>
+                              <span className="text-emerald-400 text-[10px] font-medium">
+                                🔒 Delivered directly into user's Personal Support feed
+                              </span>
+                            </label>
+
+                            <div className="space-y-2">
+                              <textarea
+                                rows={2}
+                                value={draftText}
+                                onChange={(e) => setReplyDrafts(prev => ({ ...prev, [item._id]: e.target.value }))}
+                                placeholder="Type your response to this community review... Will be sent to their Personal Support."
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-xs text-white placeholder-slate-500 outline-none transition-all resize-y whitespace-pre-wrap"
+                              />
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleDeleteFeedback(item._id, item.userName)}
+                                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-300 hover:text-white bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 transition-colors flex items-center gap-1"
+                                  title="Permanently remove post"
+                                >
+                                  <span>🗑️</span>
+                                  <span>Delete Post</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isBusy || !draftText.trim()}
+                                  onClick={() => handleReplyFeedback(item._id, item.userName)}
+                                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-40 flex items-center gap-1.5"
+                                >
+                                  {isBusy ? (
+                                    <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                  ) : (
+                                    <><span>Send Reply to Personal ➔</span></>
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
+              <span className="text-xs text-slate-500">
+                Replies sent here go straight to {activeSelectedGroup.userName}'s Personal Support tab with instant notification.
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedUserGroup(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Screenshot Modal Viewer ─────────────────────────────────────────── */}
       {previewScreenshot && (
