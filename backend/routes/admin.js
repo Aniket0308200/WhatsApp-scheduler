@@ -451,12 +451,19 @@ router.post('/feedbacks/:id/toggle-replied', requireAdminAuth, async (req, res) 
       return res.status(404).json({ error: 'Feedback message not found.' });
     }
 
-    feedback.isReplied = isReplied !== undefined ? Boolean(isReplied) : !feedback.isReplied;
+    if (isReplied !== undefined) {
+      feedback.isReplied = Boolean(isReplied);
+    } else {
+      // Toggle current state
+      const currentResolved = Boolean(feedback.isReplied || feedback.adminReply || (feedback.adminReplies && feedback.adminReplies.length > 0));
+      feedback.isReplied = !currentResolved;
+    }
+
     await feedback.save();
 
     return res.json({
       success: true,
-      message: feedback.isReplied ? 'Marked as replied.' : 'Marked as awaiting reply.',
+      message: feedback.isReplied ? 'Marked as replied!' : 'Marked as awaiting reply!',
       feedback
     });
   } catch (err) {

@@ -452,19 +452,49 @@ export default function AdminPanel() {
     }
   };
 
-  const handleToggleReplied = async (id, currentStatus) => {
+  const handleToggleReplied = async (id, targetRepliedStatus) => {
     setActionLoadingId(id);
     try {
-      const res = await adminToggleRepliedFeedback(token, id, !currentStatus);
+      const res = await adminToggleRepliedFeedback(token, id, targetRepliedStatus);
       const updatedItem = res?.feedback;
       setFeedbacks(prev => prev.map(f => {
         if (f._id !== id) return f;
         if (updatedItem) return updatedItem;
-        return { ...f, isReplied: !currentStatus };
+        return { ...f, isReplied: targetRepliedStatus };
       }));
-      toast.success(res.message || (!currentStatus ? 'Marked as replied!' : 'Marked as awaiting reply!'));
+      toast.success(res.message || (targetRepliedStatus ? 'Marked as replied!' : 'Marked as awaiting reply!'));
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to update status.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleMarkAllUserMessagesReplied = async (group) => {
+    if (!group || !group.items || group.items.length === 0) return;
+    const unrepliedIds = group.items
+      .filter(f => !f.isReplied && !f.adminReply && (!f.adminReplies || f.adminReplies.length === 0))
+      .map(f => f._id);
+
+    if (unrepliedIds.length === 0) {
+      toast.success('All messages from this user are already marked as replied!');
+      return;
+    }
+
+    setActionLoadingId('bulk_reply_' + group.userId);
+    try {
+      await Promise.all(
+        unrepliedIds.map(id => adminToggleRepliedFeedback(token, id, true))
+      );
+      setFeedbacks(prev => prev.map(f => {
+        if (unrepliedIds.includes(f._id)) {
+          return { ...f, isReplied: true };
+        }
+        return f;
+      }));
+      toast.success(`Marked all ${unrepliedIds.length} message(s) from ${group.userName} as replied!`);
+    } catch (err) {
+      toast.error('Failed to mark all as replied.');
     } finally {
       setActionLoadingId(null);
     }
@@ -2149,14 +2179,34 @@ export default function AdminPanel() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUserGroup(null)}
-                      className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors text-sm font-bold shrink-0"
-                      title="Close modal"
-                    >
-                      ✕
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {activeSelectedGroup.hasUnreplied && (
+                        <button
+                          type="button"
+                          disabled={actionLoadingId === 'bulk_reply_' + activeSelectedGroup.userId}
+                          onClick={() => handleMarkAllUserMessagesReplied(activeSelectedGroup)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 transition-all flex items-center gap-1.5 shrink-0"
+                          title="Mark all messages from this user as replied/resolved"
+                        >
+                          {actionLoadingId === 'bulk_reply_' + activeSelectedGroup.userId ? (
+                            <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          ) : (
+                            <>
+                              <span>✓</span>
+                              <span>Mark All as Replied</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedUserGroup(null)}
+                        className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors text-sm font-bold shrink-0"
+                        title="Close modal"
+                      >
+                        ✕
+                      </button>
+                    </div>
                   </div>
 
                   {/* Tabs: Personal Support vs Community Feedback */}
