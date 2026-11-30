@@ -118,6 +118,7 @@ const AuthAccountSchema = new mongoose.Schema({
   passwordHash: { type: String, required: true },
   linkedWhatsAppPhone: { type: String, default: null },
   linkedWhatsAppJid: { type: String, default: null },
+  linkedWhatsAppAt: { type: Date, default: null },
   plan: { type: String, enum: ['free', 'starter', 'pro'], default: 'free' },
   planStatus: { type: String, enum: ['free', 'pending', 'starter', 'pro', 'active', 'expired'], default: 'free' },
   billingCycle: { type: String, enum: ['monthly', 'yearly'], default: 'monthly' },
@@ -462,13 +463,37 @@ async function recordAnalyticsEvent(eventType, sessionId = null) {
   }
 }
 
-// Ensure today's whatsappConnected matches actual verified user QR connections
+// Ensure today's whatsappConnected matches actual verified user WhatsApp connections
 setTimeout(async () => {
   try {
     const today = getKolkataDateString();
-    const verifiedWa = await VisitorLog.countDocuments({ date: today, visitorId: { $regex: '^wa_conn_' } });
-    await DailyAnalytics.updateOne({ date: today }, { $set: { whatsappConnected: verifiedWa } });
-  } catch {}
+    const startD = new Date(`${today}T00:00:00+05:30`);
+    const endD = new Date(`${today}T23:59:59.999+05:30`);
+
+    const authCount = await AuthAccount.countDocuments({
+      $or: [
+        {
+          createdAt: { $gte: startD, $lte: endD },
+          linkedWhatsAppPhone: { $exists: true, $ne: null, $ne: '' }
+        },
+        {
+          linkedWhatsAppAt: { $gte: startD, $lte: endD }
+        }
+      ]
+    });
+    const verifiedVisitorLog = await VisitorLog.countDocuments({ date: today, visitorId: { $regex: '^wa_conn_' } });
+    const verifiedWa = Math.max(authCount, verifiedVisitorLog);
+
+    if (verifiedWa > 0) {
+      await DailyAnalytics.updateOne(
+        { date: today },
+        { $max: { whatsappConnected: verifiedWa } },
+        { upsert: true }
+      );
+    }
+  } catch (err) {
+    console.warn('[Analytics sync note]:', err.message);
+  }
 }, 3000);
 
 async function getAnalyticsData(startDate, endDate) {
@@ -516,7 +541,41 @@ async function getAnalyticsData(startDate, endDate) {
       if (item._id) historicalSignupsMap[item._id] = item.count;
     }
 
-    const waAgg = await User.aggregate([
+    // Aggregate WhatsApp connections from AuthAccount (registered users who linked phone)
+    const waAgg = await AuthAccount.aggregate([
+      {
+        $match: {
+          $or: [
+            {
+              createdAt: { $gte: startD, $lte: endD },
+              linkedWhatsAppPhone: { $exists: true, $ne: null, $ne: '' }
+            },
+            {
+              linkedWhatsAppAt: { $gte: startD, $lte: endD }
+            }
+          ]
+        }
+      },
+      {
+        $project: {
+          eventDate: {
+            $ifNull: ['$linkedWhatsAppAt', '$createdAt']
+          }
+        }
+      },
+      {
+        $group: {
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$eventDate", timezone: "Asia/Kolkata" } },
+          count: { $sum: 1 }
+        }
+      }
+    ]);
+    for (const item of waAgg) {
+      if (item._id) historicalWaMap[item._id] = (historicalWaMap[item._id] || 0) + item.count;
+    }
+
+    // Also include legacy User model connections
+    const legacyWaAgg = await User.aggregate([
       { $match: { createdAt: { $gte: startD, $lte: endD } } },
       {
         $group: {
@@ -525,8 +584,27 @@ async function getAnalyticsData(startDate, endDate) {
         }
       }
     ]);
-    for (const item of waAgg) {
-      if (item._id) historicalWaMap[item._id] = item.count;
+    for (const item of legacyWaAgg) {
+      if (item._id) historicalWaMap[item._id] = Math.max(historicalWaMap[item._id] || 0, item.count);
+    }
+
+    // Also include verified VisitorLog connections
+    const visitorWaAgg = await VisitorLog.aggregate([
+      {
+        $match: {
+          date: { $gte: start, $lte: end },
+          visitorId: { $regex: '^wa_conn_' }
+        }
+      },
+      {
+        $group: {
+          _id: "$date",
+          count: { $sum: 1 }
+        }
+      }
+    ]);
+    for (const item of visitorWaAgg) {
+      if (item._id) historicalWaMap[item._id] = Math.max(historicalWaMap[item._id] || 0, item.count);
     }
   } catch (aggErr) {
     console.warn('[Analytics] Historical aggregation note:', aggErr.message);
@@ -549,12 +627,14 @@ async function getAnalyticsData(startDate, endDate) {
 
     const dayViews = Number(existing.totalViews || 0);
     const dayUnique = Number(existing.uniqueVisitors || 0);
-    const dayLogins = existing.logins !== undefined
-      ? Number(existing.logins || 0)
-      : (historicalSignupsMap[dateStr] || 0);
-    const dayWa = existing.whatsappConnected !== undefined
-      ? Number(existing.whatsappConnected || 0)
-      : (historicalWaMap[dateStr] || 0);
+    const dayLogins = Math.max(
+      Number(existing.logins || 0),
+      Number(historicalSignupsMap[dateStr] || 0)
+    );
+    const dayWa = Math.max(
+      Number(existing.whatsappConnected || 0),
+      Number(historicalWaMap[dateStr] || 0)
+    );
 
     totalViews += dayViews;
     uniqueVisitors += dayUnique;

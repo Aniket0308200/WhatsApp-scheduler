@@ -725,6 +725,7 @@ async function _performInitWhatsApp(sessionId) {
       contactsBuffer: new Map(),
       bufferTimeout: null,
       isExplicitClosing: false,
+      isPendingPairingScan: false,
       lastActivityAt: Date.now()
     };
     sessions.set(sessionId, session);
@@ -955,6 +956,7 @@ async function _performInitWhatsApp(sessionId) {
 
     // New QR code emitted
     if (qr) {
+      session.isPendingPairingScan = true;
       try {
         session.qrBase64 = await QRCode.toDataURL(qr, { margin: 2, scale: 6 });
         session.status = 'qr_ready';
@@ -965,7 +967,13 @@ async function _performInitWhatsApp(sessionId) {
     }
 
     if (connection === 'open') {
-      const wasPendingScan = Boolean(session.qrBase64 || session.pairingCode || session.status === 'qr_ready');
+      const wasPendingScan = Boolean(
+        session.qrBase64 ||
+        session.pairingCode ||
+        session.status === 'qr_ready' ||
+        session.isPendingPairingScan
+      );
+      session.isPendingPairingScan = false;
       session.status = 'connected';
       session.qrBase64 = null;
       session.pairingCode = null;
@@ -1069,14 +1077,18 @@ async function _performInitWhatsApp(sessionId) {
                 if (!account.linkedWhatsAppPhone || account.linkedWhatsAppPhone !== cleanPhone) {
                   account.linkedWhatsAppPhone = cleanPhone;
                   account.linkedWhatsAppJid = session.connectedProfile.jid || `${cleanPhone}@s.whatsapp.net`;
+                  account.linkedWhatsAppAt = new Date();
                   await account.save();
                   console.log(`[WA] [Account Link] Account ${accountId} locked to WhatsApp phone +${cleanPhone}`);
+                  db.recordAnalyticsEvent('whatsappConnected', sessionId).catch(() => {});
                 }
               } else {
                 console.log(`[WA] [Account Link Update] Account ${accountId} re-linked to new WhatsApp phone +${cleanPhone} (previously +${existingPhone})`);
                 account.linkedWhatsAppPhone = cleanPhone;
                 account.linkedWhatsAppJid = session.connectedProfile.jid || `${cleanPhone}@s.whatsapp.net`;
+                account.linkedWhatsAppAt = new Date();
                 await account.save();
+                db.recordAnalyticsEvent('whatsappConnected', sessionId).catch(() => {});
               }
             }
           } catch (accErr) {
@@ -1391,6 +1403,7 @@ async function requestPairingCode(sessionId, phoneNumber) {
   try {
     const code = await session.sock.requestPairingCode(cleaned);
     session.pairingCode = code;
+    session.isPendingPairingScan = true;
     session.status = 'qr_ready';
     console.log(`[WA] [${sessionId}] Pairing code for ${cleaned}: ${code}`);
     return code;
