@@ -14,6 +14,12 @@ const FEATURED_BADGES = [
     src: 'https://r2.direasy-multi-tenant.focusapps.app/uploads/616d0b1a-3979-4b8c-94d1-b4f1fedd3ead/1783239702078/53yqmim54zv/featured-on-light.svg',
     alt: 'Featured on DevHub',
   },
+  {
+    id: 'saashub',
+    href: 'https://www.saashub.com/wa-scheduler?utm_source=badge&utm_campaign=badge&utm_content=wa-scheduler&badge_variant=color&badge_kind=approved',
+    src: 'https://cdn-b.saashub.com/img/badges/approved-color.png?v=1',
+    alt: 'WA Scheduler on SaaSHub',
+  },
 ];
 
 // Repeat badges inside one marquee half-track so the slider stays full & seamless at any badge count.
