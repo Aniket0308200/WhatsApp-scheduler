@@ -18,6 +18,10 @@ const {
   BufferJSON,
   initAuthCreds,
   proto,
+  jidDecode,
+  jidNormalizedUser,
+  areJidsSameUser,
+  isJidGroup,
 } = require('@whiskeysockets/baileys');
 
 const { NodeCache } = require('@cacheable/node-cache');
@@ -46,7 +50,7 @@ const activeInitPromises = new Map();
 const ENABLE_PERSONAL_CONTACT_SYNC = false;
 
 let messageStatusListener = null;
-const logger = pino({ level: 'silent' });
+const logger = pino({ level: 'warn' });
 
 // ─── Baileys Version Cache ───────────────────────────────────────────────────
 // Cache the live WhatsApp Web version with a 6-hour TTL and auto-invalidate on 405
@@ -112,18 +116,41 @@ const RECONNECT_MAX_DELAY_MS  = 15_000; // Cap to 15s instead of 60s so recovery
 
 // ─── Helper Functions ────────────────────────────────────────────────────────
 
-/** Helper to query AuthSession document with fallback across namespaces (prod_, dev_, bare) */
+/** Per-key async promise queue to serialize Signal auth state reads/writes and prevent ratchet corruption */
+const authKeyLocks = new Map();
+function withAuthKeyLock(lockKey, fn) {
+  const prev = authKeyLocks.get(lockKey) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  const cleanup = next.then(
+    () => {
+      if (authKeyLocks.get(lockKey) === cleanup) authKeyLocks.delete(lockKey);
+    },
+    () => {
+      if (authKeyLocks.get(lockKey) === cleanup) authKeyLocks.delete(lockKey);
+    }
+  );
+  authKeyLocks.set(lockKey, cleanup);
+  return next;
+}
+
+function withAuthKeyLocks(lockKeys, fn) {
+  const sorted = Array.from(new Set(lockKeys)).sort();
+  const runAt = (idx) => (idx >= sorted.length ? fn() : withAuthKeyLock(sorted[idx], () => runAt(idx + 1)));
+  return runAt(0);
+}
+
+/** Helper to query AuthSession document. Signal/session keys stay strictly isolated to the active namespace; only 'creds' falls back for legacy migration. */
 async function findAuthSessionDoc(sessionId, key) {
   if (!sessionId) return null;
   const isProd = process.env.NODE_ENV === 'production';
   const primaryNs = isProd ? `prod_${sessionId}` : `dev_${sessionId}`;
   let doc = await db.AuthSession.findOne({ sessionId: primaryNs, key }).lean();
-  if (!doc) {
+  if (!doc && key === 'creds') {
     const altNs = isProd ? `dev_${sessionId}` : `prod_${sessionId}`;
     doc = await db.AuthSession.findOne({ sessionId: altNs, key }).lean();
-  }
-  if (!doc) {
-    doc = await db.AuthSession.findOne({ sessionId, key }).lean();
+    if (!doc) {
+      doc = await db.AuthSession.findOne({ sessionId, key }).lean();
+    }
   }
   return doc;
 }
@@ -198,31 +225,36 @@ async function useMongoDBAuthState(sessionId) {
   const nsSessionId = isProd ? `prod_${sessionId}` : `dev_${sessionId}`;
 
   const readData = async (key) => {
-    try {
-      const doc = await findAuthSessionDoc(sessionId, key);
-      if (!doc) return null;
-      return JSON.parse(doc.value, BufferJSON.reviver);
-    } catch (err) {
-      console.error(`[Auth] [${sessionId}] Error reading key ${key}:`, err.message);
-      return null;
-    }
+    return withAuthKeyLock(`${nsSessionId}:${key}`, async () => {
+      try {
+        const doc = await findAuthSessionDoc(sessionId, key);
+        if (!doc) return null;
+        return JSON.parse(doc.value, BufferJSON.reviver);
+      } catch (err) {
+        console.error(`[Auth] [${sessionId}] Error reading key ${key}:`, err.message);
+        return null;
+      }
+    });
   };
 
   const writeData = async (key, value) => {
-    try {
-      if (value === null || value === undefined) {
-        await db.AuthSession.deleteOne({ sessionId: nsSessionId, key });
-      } else {
-        const jsonStr = JSON.stringify(value, BufferJSON.replacer);
-        await db.AuthSession.updateOne(
-          { sessionId: nsSessionId, key },
-          { $set: { value: jsonStr } },
-          { upsert: true }
-        );
+    return withAuthKeyLock(`${nsSessionId}:${key}`, async () => {
+      try {
+        if (value === null || value === undefined) {
+          await db.AuthSession.deleteOne({ sessionId: nsSessionId, key });
+        } else {
+          const jsonStr = JSON.stringify(value, BufferJSON.replacer);
+          await db.AuthSession.updateOne(
+            { sessionId: nsSessionId, key },
+            { $set: { value: jsonStr } },
+            { upsert: true }
+          );
+        }
+      } catch (err) {
+        console.error(`[Auth] [${sessionId}] Error writing key ${key}:`, err.message);
+        throw err;
       }
-    } catch (err) {
-      console.error(`[Auth] [${sessionId}] Error writing key ${key}:`, err.message);
-    }
+    });
   };
 
   let creds = await readData('creds');
@@ -250,10 +282,12 @@ async function useMongoDBAuthState(sessionId) {
         },
         set: async (data) => {
           const bulkOps = [];
+          const lockKeys = [];
           for (const category in data) {
             for (const id in data[category]) {
               const value = data[category][id];
               const key = `${category}:${id}`;
+              lockKeys.push(`${nsSessionId}:${key}`);
               if (value === null || value === undefined) {
                 bulkOps.push({
                   deleteOne: {
@@ -273,17 +307,20 @@ async function useMongoDBAuthState(sessionId) {
             }
           }
           if (bulkOps.length > 0) {
-            try {
-              await db.AuthSession.bulkWrite(bulkOps, { ordered: false });
-            } catch (err) {
-              console.error(`[Auth] [${sessionId}] bulkWrite keys error:`, err.message);
-            }
+            await withAuthKeyLocks(lockKeys, async () => {
+              try {
+                await db.AuthSession.bulkWrite(bulkOps, { ordered: false });
+              } catch (err) {
+                console.error(`[Auth] [${sessionId}] bulkWrite keys error:`, err.message);
+                throw err;
+              }
+            });
           }
         }
       }
     },
     saveCreds: async () => {
-      await writeData('creds', creds);
+      await writeData('creds', creds).catch(() => {});
     }
   };
 }
@@ -825,6 +862,9 @@ async function _performInitWhatsApp(sessionId) {
     if (!session.msgRetryCounterCache) {
       session.msgRetryCounterCache = new NodeCache();
     }
+    if (!session.userDevicesCache) {
+      session.userDevicesCache = new NodeCache({ stdTTL: 5 * 60, useClones: false });
+    }
 
     const getMessage = async (key) => {
       try {
@@ -894,16 +934,9 @@ async function _performInitWhatsApp(sessionId) {
           }
 
           if (doc.mediaType) {
-            const cap = db.decrypt(doc.encryptedMessageText) || '';
-            const protoMsg = proto.Message.fromObject(
-              doc.mediaType === 'image' ? { imageMessage: { caption: cap } } :
-              doc.mediaType === 'video' ? { videoMessage: { caption: cap } } :
-              doc.mediaType === 'sticker' ? { stickerMessage: {} } :
-              doc.mediaType === 'document' ? { documentMessage: { caption: cap, fileName: doc.mediaName || 'Document' } } :
-              { conversation: cap }
-            );
-            session.messageCache.set(key.id, protoMsg);
-            return protoMsg;
+            // Do not fabricate an empty media protobuf without url/mediaKey on retry;
+            // only fall back to text if no mediaType is set.
+            return undefined;
           }
 
           const text = db.decrypt(doc.encryptedMessageText);
@@ -927,6 +960,7 @@ async function _performInitWhatsApp(sessionId) {
         keys: makeCacheableSignalKeyStore(state.keys, logger),
       },
       msgRetryCounterCache: session.msgRetryCounterCache,
+      userDevicesCache: session.userDevicesCache,
       getMessage,
       printQRInTerminal: false,
       browser: Browsers.windows('Desktop'),
@@ -967,6 +1001,9 @@ async function _performInitWhatsApp(sessionId) {
     for (const { key, update } of updates) {
       if (!key?.id) continue;
       const statusNum = typeof update?.status === 'number' ? update.status : null;
+      if (statusNum === 0) {
+        console.warn(`[WA] [${sessionId}] ⚠️ Message status ERROR for ${key.remoteJid} id=${key.id}`, update.messageStubParameters || '');
+      }
       // 3 = DELIVERY_ACK, 4 = READ, 5 = PLAYED
       const receiptStatus = statusNum >= 4 ? 'read' : statusNum === 3 ? 'delivered' : null;
       if (receiptStatus && messageStatusListener) {
@@ -976,6 +1013,125 @@ async function _performInitWhatsApp(sessionId) {
             .catch((err) => console.error(`[WA] [${sessionId}] Receipt persistence error:`, err.message));
         }
       }
+    }
+  });
+
+  // ── Personal 1-on-1 ACK error & Retry self-healing (leaves Groups untouched) ──
+  const isProdNs = process.env.NODE_ENV === 'production';
+  const activeAuthNs = isProdNs ? `prod_${sessionId}` : `dev_${sessionId}`;
+  const personalRetryHealTracker = new Map();
+
+  sock.ws.on('CB:ack,class:message', (node) => {
+    const attrs = node?.attrs;
+    if (!attrs?.error) return;
+    console.warn(`[WA] [${sessionId}] ⚠️ Server ACK error=${attrs.error} to=${attrs.from} recipient=${attrs.recipient || ''} id=${attrs.id}`);
+    if (attrs.from && !isJidGroup(attrs.from)) {
+      const targetUser = jidDecode(attrs.from)?.user;
+      if (targetUser) session.userDevicesCache?.del(targetUser);
+    }
+  });
+
+  sock.ws.on('CB:receipt', async (node) => {
+    try {
+      const attrs = node?.attrs || {};
+      if (attrs.type !== 'retry') return;
+
+      const fromJid = attrs.from || '';
+      if (!fromJid || isJidGroup(fromJid) || fromJid === 'status@broadcast') return;
+
+      const retryChild = Array.isArray(node.content) ? node.content.find((c) => c?.tag === 'retry') : null;
+      const retryCount = Number(retryChild?.attrs?.count || 1);
+      const participantJid = attrs.participant || fromJid;
+      const recipientJid = attrs.recipient || '';
+      const msgId = attrs.id || '';
+
+      console.warn(
+        `[WA] [${sessionId}] ↻ Personal retry #${retryCount} id=${msgId} from=${fromJid} participant=${participantJid} recipient=${recipientJid}`
+      );
+
+      // Invalidate cached device lists so fresh companion devices/key-indexes are fetched
+      for (const j of [fromJid, participantJid, recipientJid, sock.authState?.creds?.me?.id, sock.authState?.creds?.me?.lid]) {
+        const u = j ? jidDecode(j)?.user : null;
+        if (u) session.userDevicesCache?.del(u);
+      }
+
+      const myId = sock.authState?.creds?.me?.id || '';
+      const myLid = sock.authState?.creds?.me?.lid || '';
+      const isParticipantMeLid = Boolean(myLid && participantJid.includes('@lid') && areJidsSameUser(participantJid, myLid));
+      const isFromLid = fromJid.includes('@lid') || participantJid.includes('@lid');
+
+      // Baileys 6.7.24 drops/corrupts retries when a personal retry arrives with @lid for one of our own devices
+      // or with a mixed @lid participant + PN recipient: relayMessage checks `user === meUser` (PN) and rewrites `@lid` -> `@s.whatsapp.net`.
+      const targetRemoteJid = recipientJid || (!isParticipantMeLid ? fromJid : '');
+      const isBaileysLidBugCase = Boolean(
+        isParticipantMeLid ||
+        (isFromLid && recipientJid && !recipientJid.includes('@lid')) ||
+        (isFromLid && !myLid)
+      );
+      if (isBaileysLidBugCase && targetRemoteJid && !isJidGroup(targetRemoteJid) && msgId) {
+        const cachedMsg = await getMessage({ id: msgId, remoteJid: targetRemoteJid, fromMe: true }).catch(() => null);
+        if (cachedMsg) {
+          const healKey = `lid:${msgId}:${participantJid}`;
+          if (!personalRetryHealTracker.has(healKey)) {
+            personalRetryHealTracker.set(healKey, Date.now());
+            setTimeout(() => personalRetryHealTracker.delete(healKey), 60_000);
+            setTimeout(async () => {
+              try {
+                const normalizedTarget = targetRemoteJid.includes('@s.whatsapp.net')
+                  ? jidNormalizedUser(targetRemoteJid)
+                  : targetRemoteJid;
+                await sock.relayMessage(normalizedTarget, cachedMsg, {
+                  messageId: msgId,
+                  useUserDevicesCache: false,
+                });
+                console.log(`[WA] [${sessionId}] ✓ Re-relayed @lid retry fallback for id=${msgId} -> ${normalizedTarget}`);
+              } catch (lidErr) {
+                console.warn(`[WA] [${sessionId}] @lid retry fallback note for ${msgId}:`, lidErr.message);
+              }
+            }, 350);
+          }
+        }
+      }
+
+      // If retry #2+ still happens for a personal peer/device, purge its stale Signal session(s)
+      // through sock.authState.keys.set (clears BOTH makeCacheableSignalKeyStore RAM cache AND MongoDB)
+      if (retryCount >= 2) {
+        const decodedP = jidDecode(participantJid);
+        if (decodedP?.user) {
+          const healSessionKey = `sess:${decodedP.user}:${decodedP.device ?? 0}`;
+          const lastHealedAt = personalRetryHealTracker.get(healSessionKey) || 0;
+          if (Date.now() - lastHealedAt > 15_000) {
+            personalRetryHealTracker.set(healSessionKey, Date.now());
+            try {
+              const userPrefixes = [decodedP.user];
+              if (isParticipantMeLid && myId) {
+                const myUser = jidDecode(myId)?.user;
+                if (myUser && !userPrefixes.includes(myUser)) userPrefixes.push(myUser);
+              }
+              const regexPattern = `^session:(${userPrefixes.map(u => u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.`;
+              const staleDocs = await db.AuthSession.find({
+                sessionId: activeAuthNs,
+                key: { $regex: regexPattern }
+              }).select('key').lean();
+
+              const sessionClearMap = {
+                [`${decodedP.user}.${decodedP.device || 0}`]: null
+              };
+              for (const d of staleDocs || []) {
+                if (d?.key?.startsWith('session:')) {
+                  sessionClearMap[d.key.slice('session:'.length)] = null;
+                }
+              }
+              await sock.authState?.keys?.set?.({ session: sessionClearMap });
+              console.warn(`[WA] [${sessionId}] 🧹 Purged ${Object.keys(sessionClearMap).length} stale personal Signal session(s) for ${userPrefixes.join(', ')} after retry #${retryCount}`);
+            } catch (healErr) {
+              console.warn(`[WA] [${sessionId}] Stale session purge note:`, healErr.message);
+            }
+          }
+        }
+      }
+    } catch (cbErr) {
+      console.warn(`[WA] [${sessionId}] CB:receipt handler note:`, cbErr.message);
     }
   });
 
@@ -1000,8 +1156,8 @@ async function _performInitWhatsApp(sessionId) {
         session.messageCache.set(msg.key.id, msg.message);
       }
     }
-    if (session.messageCache.size > 500) {
-      const overflow = session.messageCache.size - 500;
+    if (session.messageCache.size > 2000) {
+      const overflow = session.messageCache.size - 2000;
       for (let i = 0; i < overflow; i++) {
         const oldestKey = session.messageCache.keys().next().value;
         session.messageCache.delete(oldestKey);
@@ -1804,21 +1960,13 @@ async function sendMessage(sessionId, phone, text, mediaType = null, mediaData =
     if (!result?.key?.id) throw new Error('WhatsApp did not return a message id.');
     console.log(`[WA] [${sessionId}] Message (${mediaType || 'text'}) submitted to ${jid}; id=${result.key.id}`);
 
-    // Cache message object to instantly answer decryption retry requests from primary phone
     if (!session.messageCache) session.messageCache = new Map();
     if (result.message) {
       session.messageCache.set(result.key.id, result.message);
-    } else {
-      const cap = text || '';
-      session.messageCache.set(result.key.id, proto.Message.fromObject(
-        mediaType === 'image' ? { imageMessage: { caption: cap } } :
-        mediaType === 'video' ? { videoMessage: { caption: cap } } :
-        mediaType === 'sticker' ? { stickerMessage: {} } :
-        mediaType === 'document' ? { documentMessage: { caption: cap, fileName: mediaName || 'Document' } } :
-        { conversation: cap }
-      ));
+    } else if (!mediaType) {
+      session.messageCache.set(result.key.id, proto.Message.fromObject({ conversation: text || '' }));
     }
-    if (session.messageCache.size > 500) {
+    if (session.messageCache.size > 2000) {
       const oldestKey = session.messageCache.keys().next().value;
       session.messageCache.delete(oldestKey);
     }
@@ -1872,9 +2020,9 @@ async function logout(sessionId) {
 
 async function clearSession(sessionId) {
   try {
-    const isProd = process.env.NODE_ENV === 'production';
-    const nsSessionId = isProd ? `prod_${sessionId}` : `dev_${sessionId}`;
-    await db.AuthSession.deleteMany({ sessionId: nsSessionId });
+    await db.AuthSession.deleteMany({
+      sessionId: { $in: [`prod_${sessionId}`, `dev_${sessionId}`, sessionId] }
+    });
     await db.purgeSessionData(sessionId);
     const sessionDir = path.join(SESSIONS_ROOT, sessionId);
     if (fs.existsSync(sessionDir)) {
