@@ -13,6 +13,7 @@ const {
   DisconnectReason,
   Browsers,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   BufferJSON,
   initAuthCreds,
@@ -48,22 +49,61 @@ let messageStatusListener = null;
 const logger = pino({ level: 'silent' });
 
 // ─── Baileys Version Cache ───────────────────────────────────────────────────
-// Cache the Baileys version globally so we don't make a network call on every
-// reconnect attempt. This prevents failures on Render.com cold starts.
+// Cache the live WhatsApp Web version with a 6-hour TTL and auto-invalidate on 405
+// Connection Failure so WhatsApp protocol bumps never leave users stuck in "connecting".
+const FALLBACK_WA_WEB_VERSION = [2, 3000, 1056658690];
+const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 let cachedBaileysVersion = null;
+let cachedBaileysVersionAt = 0;
+let pendingVersionFetch = null;
+
+function invalidateBaileysVersionCache() {
+  cachedBaileysVersion = null;
+  cachedBaileysVersionAt = 0;
+}
+
 async function getOrFetchBaileysVersion() {
-  if (cachedBaileysVersion) return cachedBaileysVersion;
-  try {
-    const { version } = await fetchLatestBaileysVersion();
-    cachedBaileysVersion = version;
-    console.log(`[WA] Baileys version cached: ${version.join('.')}`);
-    return version;
-  } catch (err) {
-    console.error('[WA] fetchLatestBaileysVersion failed, using fallback:', err.message);
-    // Stable fallback version — avoids crash when offline during startup
-    cachedBaileysVersion = [2, 3000, 1015901307];
+  if (cachedBaileysVersion && (Date.now() - cachedBaileysVersionAt < VERSION_CACHE_TTL_MS)) {
     return cachedBaileysVersion;
   }
+  if (pendingVersionFetch) return pendingVersionFetch;
+
+  pendingVersionFetch = (async () => {
+    try {
+      // 1. Prefer live WhatsApp Web client_revision directly from web.whatsapp.com/sw.js
+      if (typeof fetchLatestWaWebVersion === 'function') {
+        const waRes = await fetchLatestWaWebVersion({ timeout: 8000 }).catch(() => null);
+        if (waRes?.isLatest && Array.isArray(waRes.version) && waRes.version.length === 3) {
+          cachedBaileysVersion = waRes.version;
+          cachedBaileysVersionAt = Date.now();
+          console.log(`[WA] Live WA Web version cached: ${waRes.version.join('.')}`);
+          return waRes.version;
+        }
+      }
+
+      // 2. Fallback to Baileys GitHub version JSON if newer than known working baseline
+      const ghRes = await fetchLatestBaileysVersion({ timeout: 8000 }).catch(() => null);
+      if (ghRes?.isLatest && Array.isArray(ghRes.version) && ghRes.version.length === 3) {
+        const rev = Number(ghRes.version[2] || 0);
+        const version = rev >= FALLBACK_WA_WEB_VERSION[2] ? ghRes.version : FALLBACK_WA_WEB_VERSION;
+        cachedBaileysVersion = version;
+        cachedBaileysVersionAt = Date.now();
+        console.log(`[WA] Baileys version cached (fallback check): ${version.join('.')}`);
+        return version;
+      }
+
+      // 3. Last-resort verified working version (not permanently cached so next retry re-fetches)
+      console.warn('[WA] Version fetch unavailable, using verified baseline:', FALLBACK_WA_WEB_VERSION.join('.'));
+      return FALLBACK_WA_WEB_VERSION;
+    } catch (err) {
+      console.error('[WA] Version fetch error, using verified baseline:', err.message);
+      return FALLBACK_WA_WEB_VERSION;
+    } finally {
+      pendingVersionFetch = null;
+    }
+  })();
+
+  return pendingVersionFetch;
 }
 
 // ─── Reconnect Backoff Config ────────────────────────────────────────────────
@@ -757,151 +797,170 @@ async function _performInitWhatsApp(sessionId) {
 
   session.contactCache = {};
 
-  // Load contacts from MongoDB and decrypt them into in-memory cache
+  let sock;
   try {
-    // Pre-load up to 250 recent contacts into memory cache (remaining load dynamically on lookup)
-    const dbContactsList = await Contact.find({ sessionId }).sort({ updatedAt: -1 }).limit(250).lean();
-    for (const c of dbContactsList) {
-      if (c.jid) {
-        session.contactCache[c.jid] = db.decrypt(c.encryptedName) || '';
-      }
-    }
-    console.log(`[WA] [${sessionId}] Loaded ${dbContactsList.length} contacts from MongoDB (encrypted) to memory cache.`);
-  } catch (err) {
-    console.error(`[WA] [${sessionId}] Failed to load contacts from MongoDB:`, err.message);
-  }
-
-  const { state, saveCreds } = await useMongoDBAuthState(sessionId);
-  if (state.creds?.me?.id) {
-    session.connectedProfile.phone = state.creds.me.id.split('@')[0].split(':')[0];
-  }
-  const version = await getOrFetchBaileysVersion();
-
-  if (!session.messageCache) {
-    session.messageCache = new Map();
-  }
-  if (!session.msgRetryCounterCache) {
-    session.msgRetryCounterCache = new NodeCache();
-  }
-
-  const getMessage = async (key) => {
+    // Load contacts from MongoDB and decrypt them into in-memory cache
     try {
-      if (!key?.id) return undefined;
-      // 1. In-memory session cache for instant response
-      if (session.messageCache?.has(key.id)) {
-        return session.messageCache.get(key.id);
+      // Pre-load up to 250 recent contacts into memory cache (remaining load dynamically on lookup)
+      const dbContactsList = await Contact.find({ sessionId }).sort({ updatedAt: -1 }).limit(250).lean();
+      for (const c of dbContactsList) {
+        if (c.jid) {
+          session.contactCache[c.jid] = db.decrypt(c.encryptedName) || '';
+        }
       }
+      console.log(`[WA] [${sessionId}] Loaded ${dbContactsList.length} contacts from MongoDB (encrypted) to memory cache.`);
+    } catch (err) {
+      console.error(`[WA] [${sessionId}] Failed to load contacts from MongoDB:`, err.message);
+    }
 
-      // Helper to revive raw message payload into proto.Message
-      const reviveProtoMsg = (rawStr) => {
-        try {
-          const raw = typeof rawStr === 'string' ? JSON.parse(rawStr, BufferJSON.reviver) : rawStr;
-          if (raw && typeof raw === 'object') {
-            if (raw.messageContextInfo?.messageSecret && typeof raw.messageContextInfo.messageSecret === 'string') {
-              raw.messageContextInfo.messageSecret = Buffer.from(raw.messageContextInfo.messageSecret, 'base64');
+    const { state, saveCreds } = await useMongoDBAuthState(sessionId);
+    if (state.creds?.me?.id) {
+      session.connectedProfile.phone = state.creds.me.id.split('@')[0].split(':')[0];
+    }
+    const version = await getOrFetchBaileysVersion();
+
+    if (!session.messageCache) {
+      session.messageCache = new Map();
+    }
+    if (!session.msgRetryCounterCache) {
+      session.msgRetryCounterCache = new NodeCache();
+    }
+
+    const getMessage = async (key) => {
+      try {
+        if (!key?.id) return undefined;
+        // 1. In-memory session cache for instant response
+        if (session.messageCache?.has(key.id)) {
+          return session.messageCache.get(key.id);
+        }
+
+        // Helper to revive raw message payload into proto.Message
+        const reviveProtoMsg = (rawStr) => {
+          try {
+            const raw = typeof rawStr === 'string' ? JSON.parse(rawStr, BufferJSON.reviver) : rawStr;
+            if (raw && typeof raw === 'object') {
+              if (raw.messageContextInfo?.messageSecret && typeof raw.messageContextInfo.messageSecret === 'string') {
+                raw.messageContextInfo.messageSecret = Buffer.from(raw.messageContextInfo.messageSecret, 'base64');
+              }
+              const protoMsg = proto.Message.fromObject(raw);
+              session.messageCache.set(key.id, protoMsg);
+              return protoMsg;
             }
-            const protoMsg = proto.Message.fromObject(raw);
+          } catch (err) {
+            console.error(`[WA] [${sessionId}] rawMessage deserialization error:`, err.message);
+          }
+          return null;
+        };
+
+        // 2. Database store lookup by primary waMessageId OR by key in rawMessageMap (for multi-media batches)
+        let doc = await db.ScheduledMessage.findOne({ waMessageId: key.id }).lean();
+        if (!doc) {
+          doc = await db.ScheduledMessage.findOne({ [`rawMessageMap.${key.id}`]: { $exists: true } }).lean();
+        }
+
+        if (doc) {
+          // Check rawMessageMap first for the specific item in a batch
+          if (doc.rawMessageMap) {
+            const mapVal = doc.rawMessageMap[key.id] || (typeof doc.rawMessageMap.get === 'function' && doc.rawMessageMap.get(key.id));
+            if (mapVal) {
+              const revived = reviveProtoMsg(mapVal);
+              if (revived) return revived;
+            }
+          }
+
+          // Fallback to primary rawMessage if this key matches waMessageId
+          if (doc.rawMessage && doc.waMessageId === key.id) {
+            const revived = reviveProtoMsg(doc.rawMessage);
+            if (revived) return revived;
+          }
+
+          if (doc.pollData && doc.pollData.question) {
+            const validOptions = (doc.pollData.options || []).map(o => String(o).trim()).filter(Boolean);
+            const pollCreation = {
+              name: String(doc.pollData.question).trim(),
+              selectableOptionsCount: doc.pollData.allowMultiple ? 0 : 1,
+              options: validOptions.map(optionName => ({ optionName }))
+            };
+            const protoMsg = proto.Message.fromObject({
+              messageContextInfo: {
+                messageSecret: require('crypto').randomBytes(32)
+              },
+              ...(doc.pollData.allowMultiple
+                ? { pollCreationMessage: pollCreation }
+                : { pollCreationMessageV3: pollCreation })
+            });
             session.messageCache.set(key.id, protoMsg);
             return protoMsg;
           }
-        } catch (err) {
-          console.error(`[WA] [${sessionId}] rawMessage deserialization error:`, err.message);
-        }
-        return null;
-      };
 
-      // 2. Database store lookup by primary waMessageId OR by key in rawMessageMap (for multi-media batches)
-      let doc = await db.ScheduledMessage.findOne({ waMessageId: key.id }).lean();
-      if (!doc) {
-        doc = await db.ScheduledMessage.findOne({ [`rawMessageMap.${key.id}`]: { $exists: true } }).lean();
-      }
+          if (doc.mediaType) {
+            const cap = db.decrypt(doc.encryptedMessageText) || '';
+            const protoMsg = proto.Message.fromObject(
+              doc.mediaType === 'image' ? { imageMessage: { caption: cap } } :
+              doc.mediaType === 'video' ? { videoMessage: { caption: cap } } :
+              doc.mediaType === 'sticker' ? { stickerMessage: {} } :
+              doc.mediaType === 'document' ? { documentMessage: { caption: cap, fileName: doc.mediaName || 'Document' } } :
+              { conversation: cap }
+            );
+            session.messageCache.set(key.id, protoMsg);
+            return protoMsg;
+          }
 
-      if (doc) {
-        // Check rawMessageMap first for the specific item in a batch
-        if (doc.rawMessageMap) {
-          const mapVal = doc.rawMessageMap[key.id] || (typeof doc.rawMessageMap.get === 'function' && doc.rawMessageMap.get(key.id));
-          if (mapVal) {
-            const revived = reviveProtoMsg(mapVal);
-            if (revived) return revived;
+          const text = db.decrypt(doc.encryptedMessageText);
+          if (text) {
+            const msgObj = proto.Message.fromObject({ conversation: text });
+            session.messageCache.set(key.id, msgObj);
+            return msgObj;
           }
         }
-
-        // Fallback to primary rawMessage if this key matches waMessageId
-        if (doc.rawMessage && doc.waMessageId === key.id) {
-          const revived = reviveProtoMsg(doc.rawMessage);
-          if (revived) return revived;
-        }
-
-        if (doc.pollData && doc.pollData.question) {
-          const validOptions = (doc.pollData.options || []).map(o => String(o).trim()).filter(Boolean);
-          const pollCreation = {
-            name: String(doc.pollData.question).trim(),
-            selectableOptionsCount: doc.pollData.allowMultiple ? 0 : 1,
-            options: validOptions.map(optionName => ({ optionName }))
-          };
-          const protoMsg = proto.Message.fromObject({
-            messageContextInfo: {
-              messageSecret: require('crypto').randomBytes(32)
-            },
-            ...(doc.pollData.allowMultiple
-              ? { pollCreationMessage: pollCreation }
-              : { pollCreationMessageV3: pollCreation })
-          });
-          session.messageCache.set(key.id, protoMsg);
-          return protoMsg;
-        }
-
-        if (doc.mediaType) {
-          const cap = db.decrypt(doc.encryptedMessageText) || '';
-          const protoMsg = proto.Message.fromObject(
-            doc.mediaType === 'image' ? { imageMessage: { caption: cap } } :
-            doc.mediaType === 'video' ? { videoMessage: { caption: cap } } :
-            doc.mediaType === 'sticker' ? { stickerMessage: {} } :
-            doc.mediaType === 'document' ? { documentMessage: { caption: cap, fileName: doc.mediaName || 'Document' } } :
-            { conversation: cap }
-          );
-          session.messageCache.set(key.id, protoMsg);
-          return protoMsg;
-        }
-
-        const text = db.decrypt(doc.encryptedMessageText);
-        if (text) {
-          const msgObj = proto.Message.fromObject({ conversation: text });
-          session.messageCache.set(key.id, msgObj);
-          return msgObj;
-        }
+      } catch (e) {
+        console.warn(`[WA] [${sessionId}] getMessage retry failed for ${key?.id}:`, e.message);
       }
-    } catch (e) {
-      console.warn(`[WA] [${sessionId}] getMessage retry failed for ${key?.id}:`, e.message);
+      return undefined;
+    };
+
+    sock = makeWASocket({
+      version,
+      logger,
+      auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(state.keys, logger),
+      },
+      msgRetryCounterCache: session.msgRetryCounterCache,
+      getMessage,
+      printQRInTerminal: false,
+      browser: Browsers.windows('Desktop'),
+      syncFullHistory: false,
+      generateHighQualityLinkPreview: false,
+      markOnlineOnConnect: true,
+      keepAliveIntervalMs: 15_000,
+      retryRequestDelayMs: 250,
+      connectTimeoutMs: 30_000,
+      defaultQueryTimeoutMs: 60_000,
+      emitOwnEvents: true,
+    });
+
+    session.sock = sock;
+
+    // ── Persist credentials ─────────────────────────────────────────────────
+    sock.ev.on('creds.update', saveCreds);
+  } catch (initErr) {
+    console.error(`[WA] [${sessionId}] Initialization error:`, initErr.message);
+    session.sock = null;
+    const hasCreds = Boolean(session.connectedProfile?.phone) || await hasSavedCredentials(sessionId).catch(() => false);
+    if (hasCreds) {
+      session.status = 'connecting';
+      session.reconnectAttempts = (session.reconnectAttempts || 0) + 1;
+      const delay = Math.min(RECONNECT_BASE_DELAY_MS * Math.pow(1.5, Math.min(session.reconnectAttempts - 1, 4)), RECONNECT_MAX_DELAY_MS);
+      if (session.reconnectTimer) clearTimeout(session.reconnectTimer);
+      session.reconnectTimer = setTimeout(() => {
+        initWhatsApp(sessionId).catch(err => console.error(`[WA] [${sessionId}] Recovery init error:`, err.message));
+      }, delay);
+    } else {
+      session.status = 'disconnected';
     }
-    return undefined;
-  };
-
-  const sock = makeWASocket({
-    version,
-    logger,
-    auth: {
-      creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger),
-    },
-    msgRetryCounterCache: session.msgRetryCounterCache,
-    getMessage,
-    printQRInTerminal: false,
-    browser: Browsers.windows('Desktop'),
-    syncFullHistory: false,
-    generateHighQualityLinkPreview: false,
-    markOnlineOnConnect: true,
-    keepAliveIntervalMs: 15_000,
-    retryRequestDelayMs: 250,
-    connectTimeoutMs: 30_000,
-    defaultQueryTimeoutMs: 60_000,
-    emitOwnEvents: true,
-  });
-
-  session.sock = sock;
-
-  // ── Persist credentials ───────────────────────────────────────────────────
-  sock.ev.on('creds.update', saveCreds);
+    return null;
+  }
 
   // ── Delivery & Read receipts ──────────────────────────────────────────────
   sock.ev.on('messages.update', (updates) => {
@@ -1107,7 +1166,8 @@ async function _performInitWhatsApp(sessionId) {
       }
 
       const code = lastDisconnect?.error?.output?.statusCode;
-      console.log(`[WA] [${sessionId}] Connection closed. Code: ${code}`);
+      const errMsg = lastDisconnect?.error?.message || '';
+      console.log(`[WA] [${sessionId}] Connection closed. Code: ${code}${errMsg ? ` (${errMsg})` : ''}`);
 
       const { loggedOut, restartRequired, connectionReplaced } = DisconnectReason;
 
@@ -1142,17 +1202,28 @@ async function _performInitWhatsApp(sessionId) {
         return;
       }
 
-      // Transient disconnect (network glitch, connectionLost 408/428, badSession 500, stream error):
+      // Increment backoff counter
+      session.reconnectAttempts = (session.reconnectAttempts || 0) + 1;
+
+      // 405 Connection Failure (or repeated disconnects) usually means WhatsApp bumped its WA Web client revision.
+      // Invalidate the cached version so the next attempt fetches the latest live version immediately.
+      if (code === 405 || session.reconnectAttempts % 3 === 0) {
+        console.warn(`[WA] [${sessionId}] Refreshing WA Web version cache (close code: ${code}, attempt #${session.reconnectAttempts}).`);
+        invalidateBaileysVersionCache();
+      }
+
+      // Transient disconnect (network glitch, 405 version mismatch, 408/428, badSession 500, stream error):
       // Keep connected profile intact so frontend UI does not flash "logged out" / QR code.
       session.status = 'connecting';
       session.isSyncing = false;
 
-      // Increment backoff counter and compute delay (capped at 15 seconds)
-      session.reconnectAttempts = (session.reconnectAttempts || 0) + 1;
-      const backoffDelay = Math.min(
-        RECONNECT_BASE_DELAY_MS * Math.pow(1.5, Math.min(session.reconnectAttempts - 1, 4)),
-        RECONNECT_MAX_DELAY_MS
-      );
+      const maxDelay = session.reconnectAttempts >= 6 ? 30_000 : RECONNECT_MAX_DELAY_MS;
+      const backoffDelay = code === 405 && session.reconnectAttempts <= 2
+        ? 1_500
+        : Math.min(
+            RECONNECT_BASE_DELAY_MS * Math.pow(1.5, Math.min(session.reconnectAttempts - 1, 4)),
+            maxDelay
+          );
 
       console.log(`[WA] [${sessionId}] Session closed (code: ${code}). Reconnect attempt #${session.reconnectAttempts} in ${backoffDelay / 1000}s…`);
 
