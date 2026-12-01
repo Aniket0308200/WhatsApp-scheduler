@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const db = require('../db');
+const whatsapp = require('../whatsapp');
 let contactRouter = null;
 try {
   contactRouter = require('./contact');
@@ -210,6 +212,29 @@ router.get('/config', (req, res) => {
  */
 router.post('/submit', async (req, res) => {
   try {
+    const sessionId = req.sessionId || '';
+    if (!sessionId.startsWith('user_acc_')) {
+      return res.status(401).json({ error: 'Please sign in to your account first before making a payment.' });
+    }
+
+    const accountId = sessionId.replace('user_acc_', '');
+    const sessionAccount = mongoose.Types.ObjectId.isValid(accountId)
+      ? await db.AuthAccount.findById(accountId).lean()
+      : null;
+
+    if (!sessionAccount) {
+      return res.status(401).json({ error: 'Account session invalid. Please sign in again before making a payment.' });
+    }
+    if (sessionAccount.isLocked) {
+      return res.status(403).json({ error: 'Your account has been locked by Administrator.' });
+    }
+
+    const waStatus = whatsapp.getStatus(sessionId);
+    const waProfile = whatsapp.getConnectedProfile(sessionId);
+    if (waStatus !== 'connected' || !Boolean(waProfile?.phone || sessionAccount.linkedWhatsAppPhone)) {
+      return res.status(400).json({ error: 'Please connect your WhatsApp first before making a payment.' });
+    }
+
     const { name, email, phone, plan, billingCycle = 'monthly', utr, screenshotUrl, scannerActivatedAt } = req.body || {};
 
     if (!email || !email.trim()) {

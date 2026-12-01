@@ -84,6 +84,7 @@ export default function PaymentModal({
   initialCycle = 'monthly',
   authUser,
   connectedPhone = null,
+  isConnected = false,
   currentPlan = 'free',
   onSuccess
 }) {
@@ -234,6 +235,10 @@ export default function PaymentModal({
   // ── Step 1 Validation -> Proceed to Step 2 ──
   const handleProceedToScanner = (e) => {
     e.preventDefault();
+    if (!authUser || !isConnected) {
+      toast.error('Both Account Login and WhatsApp Connection are required before payment.');
+      return;
+    }
     if (!name || name.trim().length < 2) {
       toast.error('Please enter your full name.');
       return;
@@ -373,6 +378,11 @@ export default function PaymentModal({
   const handleSubmitPayment = async (e) => {
     e.preventDefault();
 
+    if (!authUser || !isConnected) {
+      toast.error('Both Account Login and WhatsApp Connection are required before submitting payment.');
+      return;
+    }
+
     if (!utr || utr.length !== 12) {
       toast.error('Please enter your 12-digit UPI UTR number.');
       return;
@@ -488,6 +498,29 @@ export default function PaymentModal({
 
         {/* Modal Scrollable Body */}
         <div className="p-4 sm:p-6 overflow-y-auto custom-scroll flex-1">
+          {(!authUser || !isConnected) ? (
+            <div className="py-10 px-4 text-center space-y-4">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center text-3xl">
+                {!authUser ? '🔒' : '📱'}
+              </div>
+              <h4 className="text-lg font-bold text-slate-900 dark:text-white">
+                {!authUser ? 'Account Sign-In Required' : 'WhatsApp Connection Required'}
+              </h4>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-wa-dmuted max-w-sm mx-auto">
+                {!authUser
+                  ? 'Please sign in to your account and connect your WhatsApp before upgrading your plan.'
+                  : 'Please connect your WhatsApp first (scan QR code or pairing code) before proceeding with payment.'}
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-6 py-2.5 rounded-xl bg-wa-teal hover:bg-wa-dark text-white text-xs sm:text-sm font-bold shadow-sm transition-colors"
+              >
+                {!authUser ? 'Close & Sign In' : 'Close & Connect WhatsApp'}
+              </button>
+            </div>
+          ) : (
+            <>
           {/* ───────────────────────────────────────────────────────────── */}
           {/* STEP 1: PLAN SELECTION & USER DETAILS                         */}
           {/* ───────────────────────────────────────────────────────────── */}
@@ -1025,6 +1058,8 @@ export default function PaymentModal({
                 Done &amp; Return to Dashboard ✓
               </button>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

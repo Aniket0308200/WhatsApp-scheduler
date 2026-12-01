@@ -1229,6 +1229,11 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    if (!isConnected) {
+      toast.error('Please connect your WhatsApp first before scheduling a message.');
+      return;
+    }
+
     const parsedScheduled = new Date(scheduledAt ? scheduledAt.replace(' ', 'T') : '');
     const isFuture = !isNaN(parsedScheduled.getTime()) && parsedScheduled.getTime() > Date.now() - 60000;
     if (!timeConfirmed && !isFuture) {
@@ -2271,7 +2276,7 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
           const isScheduledInFuture = Boolean(scheduledDateObj && !isNaN(scheduledDateObj.getTime()) && scheduledDateObj.getTime() > Date.now());
           const hasValidRecipient = recipients.length > 0 || Boolean(phone.trim());
           const hasValidContent = Boolean(message.trim() || attachedMediaList.length > 0 || pollData);
-          const canConnect = isConnected || isReconnecting;
+          const canConnect = isConnected;
           const isQuotaExhausted = Boolean(!editingMessageId && quota && !quota.isUnlimited && quota.plan !== 'pro' && typeof quota.remaining === 'number' && quota.remaining <= 0);
 
           const isSubmitDisabled = loading ||

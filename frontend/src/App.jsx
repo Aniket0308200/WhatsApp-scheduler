@@ -182,20 +182,46 @@ export default function App() {
         setAuthUser(userObj);
 
         let pending = null;
+        let pendingCycle = 'monthly';
         try {
           pending = localStorage.getItem('wa_pending_upgrade_plan');
+          pendingCycle = localStorage.getItem('wa_pending_upgrade_cycle') || 'monthly';
           localStorage.removeItem('wa_pending_upgrade_plan');
+          localStorage.removeItem('wa_pending_upgrade_cycle');
         } catch (e) {}
 
-        if (pending) {
-          setSelectedUpgradePlan(pending);
-          setShowPaymentModal(true);
-          toast.success(`Welcome, ${userObj.name}! Continuing to ${pending === 'pro' ? 'Pro' : 'Starter'} plan checkout…`);
-        } else {
-          setActiveView('app');
-          toast.success(`Welcome, ${userObj.name}! (Verified by Google)`);
-        }
         window.history.replaceState({}, document.title, window.location.pathname);
+
+        fetchStatus()
+          .then((fresh) => {
+            setWaStatus(fresh.status);
+            waStatusRef.current = fresh.status;
+            setQr(fresh.qr);
+            setPairingCode(fresh.pairingCode);
+            setProfile(fresh.profile || { name: null, phone: null });
+            setIsSyncing(Boolean(fresh.isSyncing));
+
+            if (pending && fresh.status === 'connected') {
+              setSelectedUpgradePlan(pending);
+              setSelectedUpgradeCycle(pendingCycle);
+              setShowPaymentModal(true);
+              toast.success(`Welcome, ${userObj.name}! Continuing to ${pending === 'pro' ? 'Pro' : 'Starter'} plan checkout…`);
+            } else if (pending) {
+              setActiveView('app');
+              toast(`Welcome, ${userObj.name}! Please connect your WhatsApp first before proceeding to payment.`, { icon: '📱' });
+            } else {
+              setActiveView('app');
+              toast.success(`Welcome, ${userObj.name}! (Verified by Google)`);
+            }
+          })
+          .catch(() => {
+            setActiveView('app');
+            if (pending) {
+              toast(`Welcome, ${userObj.name}! Please connect your WhatsApp first before proceeding to payment.`, { icon: '📱' });
+            } else {
+              toast.success(`Welcome, ${userObj.name}! (Verified by Google)`);
+            }
+          });
       } catch (err) {
         console.error('Failed to parse Google login redirect:', err);
       }
@@ -293,7 +319,19 @@ export default function App() {
   const isLinked = Boolean(profile?.phone);
   const isReconnecting = waStatus === 'connecting' && isLinked;
 
+  // Enforce login before accessing app / quota views
+  useEffect(() => {
+    if (!authUser && (activeView === 'app' || activeView === 'quota')) {
+      setActiveView('landing');
+    }
+  }, [authUser, activeView]);
+
   const handleNavigate = (view, sectionId) => {
+    if ((view === 'app' || view === 'quota') && !authUser) {
+      setShowAuthModal(true);
+      toast('Please sign in or create an account first.', { icon: '🔒' });
+      return;
+    }
     navigate('/');
     setActiveView(view);
     if (sectionId) {
@@ -320,7 +358,7 @@ export default function App() {
     const targetPlan = planKey === 'pro' ? 'pro' : 'starter';
     const targetCycle = cycle === 'yearly' ? 'yearly' : 'monthly';
     if (!authUser) {
-      // 1. Authentication & Routing Guard
+      // 1. Authentication Guard
       try {
         localStorage.setItem('wa_pending_upgrade_plan', targetPlan);
         localStorage.setItem('wa_pending_upgrade_cycle', targetCycle);
@@ -328,6 +366,15 @@ export default function App() {
       setPendingUpgradePlan(targetPlan);
       setShowAuthModal(true);
       toast('Please sign in or create an account to upgrade your plan.', { icon: '🔒' });
+      return;
+    }
+
+    if (!isConnected) {
+      // 2. WhatsApp Connection Guard (Required before Payment)
+      navigate('/');
+      setActiveView('app');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      toast('Please connect your WhatsApp first before proceeding to payment.', { icon: '📱' });
       return;
     }
 
@@ -410,7 +457,7 @@ export default function App() {
             <Route
               path="*"
               element={
-                activeView === 'landing' ? (
+                activeView === 'landing' || !authUser ? (
                   <LandingPage
                     onGetStarted={handleGetStarted}
                     isConnected={isConnected}
@@ -515,7 +562,7 @@ export default function App() {
       <AuthModal
         isOpen={showAuthModal}
         onClose={() => setShowAuthModal(false)}
-        onSuccess={(user) => {
+        onSuccess={async (user) => {
           setAuthUser(user);
           setShowAuthModal(false);
 
@@ -529,11 +576,28 @@ export default function App() {
           } catch (e) {}
           setPendingUpgradePlan(null);
 
-          if (target) {
+          let freshConnected = isConnected;
+          try {
+            const fresh = await fetchStatus();
+            setWaStatus(fresh.status);
+            waStatusRef.current = fresh.status;
+            setQr(fresh.qr);
+            setPairingCode(fresh.pairingCode);
+            setProfile(fresh.profile || { name: null, phone: null });
+            setIsSyncing(Boolean(fresh.isSyncing));
+            freshConnected = fresh.status === 'connected';
+          } catch {}
+
+          if (target && freshConnected) {
             setSelectedUpgradePlan(target);
             setSelectedUpgradeCycle(targetCycle);
             setShowPaymentModal(true);
             toast.success(`Signed in! Continuing to ${target === 'pro' ? 'Pro' : 'Starter'} plan upgrade…`);
+          } else if (target) {
+            navigate('/');
+            setActiveView('app');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            toast('Signed in! Please connect your WhatsApp first before proceeding to payment.', { icon: '📱' });
           } else {
             navigate('/');
             setActiveView('app');
@@ -547,6 +611,18 @@ export default function App() {
         onClose={() => setShowExpiredModal(false)}
         onRenew={() => {
           setShowExpiredModal(false);
+          if (!authUser) {
+            setShowAuthModal(true);
+            toast('Please sign in to renew your plan.', { icon: '🔒' });
+            return;
+          }
+          if (!isConnected) {
+            navigate('/');
+            setActiveView('app');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            toast('Please connect your WhatsApp first to renew your plan.', { icon: '📱' });
+            return;
+          }
           setSelectedUpgradePlan(quota?.previousPlan === 'pro' ? 'pro' : 'starter');
           setSelectedUpgradeCycle(quota?.billingCycle || 'monthly');
           setShowPaymentModal(true);
@@ -561,6 +637,7 @@ export default function App() {
         initialCycle={selectedUpgradeCycle}
         authUser={authUser}
         connectedPhone={profile?.phone}
+        isConnected={isConnected}
         currentPlan={quota?.plan || 'free'}
         onSuccess={() => {
           refreshQuota();

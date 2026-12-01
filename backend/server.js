@@ -16,6 +16,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') }
 
 const express = require('express');
 const cors    = require('cors');
+const mongoose = require('mongoose');
 
 const db       = require('./db');
 const whatsapp = require('./whatsapp');
@@ -811,10 +812,95 @@ app.get('/api/messages', async (req, res) => {
 });
 
 /**
+ * Validates that the caller is logged into a valid, unlocked AuthAccount AND has an active
+ * connected WhatsApp session before allowing scheduling/rescheduling.
+ */
+async function verifySchedulerAccess(req) {
+  const sessionId = req.sessionId || '';
+  if (!sessionId.startsWith('user_acc_')) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Please sign in or create an account first to schedule messages.'
+    };
+  }
+
+  const accountId = sessionId.replace('user_acc_', '');
+  if (!mongoose.Types.ObjectId.isValid(accountId)) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid account session. Please sign in again.'
+    };
+  }
+
+  const account = await db.AuthAccount.findById(accountId).lean();
+  if (!account) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Account not found. Please sign in again.'
+    };
+  }
+
+  if (account.isLocked) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Your account has been locked by Administrator. Message scheduling is disabled.'
+    };
+  }
+
+  const userDoc = await db.User.findOne({ sessionId }).lean();
+  if (userDoc?.isLocked) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Your account has been locked by Administrator. Message scheduling is disabled.'
+    };
+  }
+
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    try {
+      const decrypted = JSON.parse(db.decrypt(authHeader.split(' ')[1]));
+      if (decrypted?.email) {
+        const acc = await db.findAuthAccountByEmail(decrypted.email);
+        if (acc?.isLocked) {
+          return {
+            ok: false,
+            status: 403,
+            error: 'Your account has been locked by Administrator. Message scheduling is disabled.'
+          };
+        }
+      }
+    } catch (e) {}
+  }
+
+  const waStatus = whatsapp.getStatus(sessionId);
+  const profile = whatsapp.getConnectedProfile(sessionId);
+  const isLinked = Boolean(profile?.phone || account.linkedWhatsAppPhone);
+  if (waStatus !== 'connected' || !isLinked) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'WhatsApp is not connected for this account. Please scan the QR code or pair your WhatsApp first.'
+    };
+  }
+
+  return { ok: true, account };
+}
+
+/**
  * PUT /api/messages/:id/reschedule
  * Body: { scheduledAt, message? }
  */
 app.put('/api/messages/:id/reschedule', async (req, res) => {
+  const access = await verifySchedulerAccess(req);
+  if (!access.ok) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
   const id = req.params.id;
   const { scheduledAt, message, ...extraPayload } = req.body || {};
 
@@ -858,30 +944,9 @@ app.put('/api/messages/:id/reschedule', async (req, res) => {
 app.post('/api/messages', async (req, res) => {
   const { phone, message, scheduledAt, recipientName, mediaType, mediaData, mediaName, mediaList, pollData, mentions, recipients } = req.body;
 
-  const status = whatsapp.getStatus(req.sessionId);
-  const profile = whatsapp.getConnectedProfile(req.sessionId);
-  const isLinked = Boolean(profile?.phone);
-  if (status !== 'connected' && !(status === 'connecting' && isLinked)) {
-    return res.status(400).json({ error: 'WhatsApp is not connected for this session. Please connect your WhatsApp first.' });
-  }
-
-  // Check if session or user account is locked by Administrator
-  const userDoc = await db.User.findOne({ sessionId: req.sessionId }).lean();
-  if (userDoc?.isLocked) {
-    return res.status(403).json({ error: 'Your account has been locked by Administrator. Message scheduling is disabled.' });
-  }
-
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const decrypted = JSON.parse(db.decrypt(authHeader.split(' ')[1]));
-      if (decrypted?.email) {
-        const acc = await db.findAuthAccountByEmail(decrypted.email);
-        if (acc?.isLocked) {
-          return res.status(403).json({ error: 'Your account has been locked by Administrator. Message scheduling is disabled.' });
-        }
-      }
-    } catch (e) {}
+  const access = await verifySchedulerAccess(req);
+  if (!access.ok) {
+    return res.status(access.status).json({ error: access.error });
   }
 
   // Normalize recipient list: batch recipients array OR single phone
