@@ -5,6 +5,23 @@ import PricingSection from './PricingSection';
 import FaqSection from './FaqSection';
 import ContactSection from './ContactSection';
 
+// Directory & tool listing backlinks displayed in the Home Page auto-scroll marquee.
+// Add new directory badges here as WA Scheduler gets listed on more platforms.
+const FEATURED_BADGES = [
+  {
+    id: 'devhub',
+    href: 'https://devhub.best/projects/wa-scheduler?utm_source=badge',
+    src: 'https://r2.direasy-multi-tenant.focusapps.app/uploads/616d0b1a-3979-4b8c-94d1-b4f1fedd3ead/1783239702078/53yqmim54zv/featured-on-light.svg',
+    alt: 'Featured on DevHub',
+  },
+];
+
+// Repeat badges inside one marquee half-track so the slider stays full & seamless at any badge count.
+const MARQUEE_ITEMS = Array.from(
+  { length: Math.max(6, FEATURED_BADGES.length * 2) },
+  (_, idx) => FEATURED_BADGES[idx % FEATURED_BADGES.length]
+);
+
 export default function LandingPage({ onGetStarted, isConnected, waStatus, profile, onUpgradePlan, currentPlan = 'free', authUser }) {
   return (
     <div className="w-full space-y-12 sm:space-y-16 pb-12">
@@ -210,6 +227,46 @@ export default function LandingPage({ onGetStarted, isConnected, waStatus, profi
               >
                 Launch App & Connect Free →
               </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Featured On / Directory Backlinks Auto-Scrolling Slider (Home Page Only) */}
+      <section className="max-w-5xl mx-auto px-2 sm:px-4" aria-label="Featured directories">
+        <div className="bg-white/75 dark:bg-wa-dpanel/75 backdrop-blur-md border border-slate-200/80 dark:border-wa-dbdr rounded-2xl py-4 sm:py-5 px-3 sm:px-6 shadow-sm">
+          <p className="text-center text-[11px] sm:text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-wa-dmuted mb-3">
+            Featured &amp; Listed On
+          </p>
+
+          <div className="wa-marquee-wrapper relative overflow-hidden w-full select-none">
+            {/* Soft left & right edge fade */}
+            <div className="pointer-events-none absolute inset-y-0 left-0 w-10 sm:w-16 bg-gradient-to-r from-white/95 dark:from-wa-dpanel to-transparent z-10" />
+            <div className="pointer-events-none absolute inset-y-0 right-0 w-10 sm:w-16 bg-gradient-to-l from-white/95 dark:from-wa-dpanel to-transparent z-10" />
+
+            <div className="wa-marquee-track items-center">
+              {[0, 1].map((dupIdx) => (
+                <div key={dupIdx} className="flex items-center gap-6 sm:gap-10 pr-6 sm:pr-10 shrink-0">
+                  {MARQUEE_ITEMS.map((badge, idx) => (
+                    <a
+                      key={`${dupIdx}-${badge.id}-${idx}`}
+                      href={badge.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={badge.alt}
+                      className="inline-flex items-center justify-center bg-white px-3.5 py-2 rounded-xl border border-slate-200/90 shadow-xs hover:shadow-md hover:border-wa-teal/50 hover:scale-[1.03] transition-all duration-200 shrink-0"
+                    >
+                      <img
+                        src={badge.src}
+                        alt={badge.alt}
+                        loading="lazy"
+                        style={{ height: '44px', width: 'auto' }}
+                        className="block object-contain"
+                      />
+                    </a>
+                  ))}
+                </div>
+              ))}
             </div>
           </div>
         </div>

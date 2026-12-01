@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { format, addMinutes, addSeconds } from 'date-fns';
-import { scheduleMessage, rescheduleMessage, fetchContactName, resolveContactLive, importContacts, fetchAllContacts, fetchGoogleAuthUrl, fetchLinkedGoogleAccounts, syncGroups, deleteGoogleAccount } from '../api';
+import { BASE_URL, scheduleMessage, rescheduleMessage, fetchContactName, resolveContactLive, importContacts, fetchAllContacts, fetchGoogleAuthUrl, fetchLinkedGoogleAccounts, syncGroups, deleteGoogleAccount } from '../api';
 import DateTimePicker from './DateTimePicker';
 import GifStickerPickerModal, { WhatsAppStickerIcon, WhatsAppGifIcon, convertImageFileToWebpSticker } from './GifStickerPickerModal';
 import MediaGalleryModal from './MediaGalleryModal';
@@ -969,14 +969,15 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
     setPollData(editTarget.pollData || null);
 
     // Populate media files
+    const apiBase = BASE_URL.endsWith('/api') ? BASE_URL : `${BASE_URL}/api`;
     if (Array.isArray(editTarget.mediaList) && editTarget.mediaList.length > 0) {
       setAttachedMediaList(editTarget.mediaList.map((m, idx) => ({
         id: m.id || String(idx),
         type: m.type,
         name: m.name || 'Media File',
         size: m.size || null,
-        data: m.data || `/api/media/${editTarget.id}?idx=${idx}`,
-        preview: m.preview || m.data || `/api/media/${editTarget.id}?idx=${idx}`
+        data: m.data || `${apiBase}/media/${editTarget.id}?idx=${idx}`,
+        preview: m.preview || m.data || `${apiBase}/media/${editTarget.id}?idx=${idx}`
       })));
     } else if (editTarget.mediaType && editTarget.mediaType !== 'poll' && editTarget.mediaType !== 'multiple') {
       setAttachedMediaList([{
@@ -984,8 +985,8 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
         type: editTarget.mediaType,
         name: editTarget.mediaName || 'Media File',
         size: null,
-        data: editTarget.mediaData || `/api/media/${editTarget.id}`,
-        preview: editTarget.mediaData || `/api/media/${editTarget.id}`
+        data: editTarget.mediaData || `${apiBase}/media/${editTarget.id}`,
+        preview: editTarget.mediaData || `${apiBase}/media/${editTarget.id}`
       }]);
     } else {
       setAttachedMediaList([]);

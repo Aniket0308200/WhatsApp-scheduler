@@ -93,6 +93,7 @@ app.use((req, res, next) => {
     if (
       req.path === '/api/status' ||
       req.path === '/api/health' ||
+      (req.method === 'GET' && req.path.startsWith('/api/media/')) ||
       req.path.startsWith('/api/auth') ||
       req.path.startsWith('/api/admin') ||
       req.path.startsWith('/api/subscription') ||
