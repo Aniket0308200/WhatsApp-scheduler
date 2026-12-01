@@ -43,7 +43,7 @@ export default function PricingSection({ onGetStarted, onUpgradePlan, currentPla
             >
               <span>Yearly Billing</span>
               <span className="px-2 pt-0.5 text-[10px] font-black uppercase rounded-md bg-white text-gray-800">
-                Save up to 16%
+                Save up to 20%
               </span>
             </button>
           </div>
