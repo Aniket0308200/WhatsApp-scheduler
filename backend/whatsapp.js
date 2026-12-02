@@ -176,6 +176,16 @@ async function getEffectiveSessionAsync(sessionId) {
     return eff;
   }
 
+  // If currently reconnecting transiently, wait briefly for connection to finish opening
+  if (eff && eff.status === 'connecting') {
+    for (let w = 0; w < 9; w++) {
+      await new Promise(r => setTimeout(r, 400));
+      const s = sessions.get(sessionId);
+      if (s && s.status === 'connected' && s.sock) return s;
+      if (!s || s.status === 'disconnected') break;
+    }
+  }
+
   // Auto-restore on demand if credentials exist for this specific session
   if (sessionId && !sessions.has(sessionId)) {
     const hasCreds = await hasSavedCredentials(sessionId);
@@ -963,7 +973,7 @@ async function _performInitWhatsApp(sessionId) {
       userDevicesCache: session.userDevicesCache,
       getMessage,
       printQRInTerminal: false,
-      browser: Browsers.windows('Desktop'),
+      browser: Browsers.ubuntu('Chrome'),
       syncFullHistory: false,
       generateHighQualityLinkPreview: false,
       markOnlineOnConnect: true,
@@ -1080,9 +1090,15 @@ async function _performInitWhatsApp(sessionId) {
                 const normalizedTarget = targetRemoteJid.includes('@s.whatsapp.net')
                   ? jidNormalizedUser(targetRemoteJid)
                   : targetRemoteJid;
+                const isPollRetry = Boolean(
+                  cachedMsg.pollCreationMessage ||
+                  cachedMsg.pollCreationMessageV2 ||
+                  cachedMsg.pollCreationMessageV3
+                );
                 await sock.relayMessage(normalizedTarget, cachedMsg, {
                   messageId: msgId,
                   useUserDevicesCache: false,
+                  ...(isPollRetry ? { additionalNodes: [{ tag: 'meta', attrs: { polltype: 'creation' } }] } : {})
                 });
                 console.log(`[WA] [${sessionId}] ✓ Re-relayed @lid retry fallback for id=${msgId} -> ${normalizedTarget}`);
               } catch (lidErr) {
@@ -1622,16 +1638,30 @@ async function requestPairingCode(sessionId, phoneNumber) {
     }
   }
 
+  const cleaned = String(phoneNumber || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (!cleaned || cleaned.length < 7 || cleaned.length > 15) {
+    throw new Error('Invalid phone number. Include country code without + or leading 0.');
+  }
+
   await clearSession(sessionId);
 
   await initWhatsApp(sessionId);
-  await new Promise((r) => setTimeout(r, 3_000));
+
+  // Wait dynamically until Baileys socket finishes handshake and reaches QR/open WS state (up to 15s)
+  for (let w = 0; w < 60; w++) {
+    session = sessions.get(sessionId);
+    if (session?.status === 'connected') throw new Error('Already connected to WhatsApp.');
+    if (session?.sock?.ws?.isOpen && (session.qrBase64 || session.status === 'qr_ready')) {
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
   session = sessions.get(sessionId);
-
+  if (!session?.sock) {
+    throw new Error('WhatsApp socket failed to initialize. Please try again in a moment.');
+  }
   if (session.status === 'connected') throw new Error('Already connected to WhatsApp.');
-
-  const cleaned = phoneNumber.replace(/\D/g, '');
-  if (!cleaned) throw new Error('Invalid phone number.');
 
   try {
     const code = await session.sock.requestPairingCode(cleaned);
@@ -2134,7 +2164,6 @@ async function updateConnectedProfile(sessionId) {
 }
 
 function getConnectedProfile(sessionId) {
-  updateConnectedProfile(sessionId);
   const session = getEffectiveSession(sessionId);
   return session ? session.connectedProfile : { name: null, phone: null, jid: null };
 }

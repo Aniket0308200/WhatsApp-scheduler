@@ -58,8 +58,12 @@ async function saveMediaToDisk(payload, filename = null, mimeType = null) {
     }
 
     const uniqueId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    await fs.promises.mkdir(MEDIA_DIR, { recursive: true });
     const filePath = path.join(MEDIA_DIR, `media_${uniqueId}.${ext}`);
     await fs.promises.writeFile(filePath, buffer);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Failed to persist media file to disk: ${filePath}`);
+    }
 
     return `disk:${filePath}`;
   } catch (err) {
@@ -147,25 +151,32 @@ async function readMediaBuffer(storedPayload, fallbackPayload = null) {
 
 /**
  * Safely removes a file from disk if path starts with disk:
- * Verifies that no other pending or scheduled messages still reference this exact file before unlinking!
+ * Verifies that NO other unpurged ScheduledMessage still references this exact file before unlinking!
  */
-async function removeMediaFile(storedPayload) {
+async function removeMediaFile(storedPayload, excludeMessageIds = null) {
   if (typeof storedPayload === 'string' && storedPayload.startsWith('disk:')) {
     const filePath = storedPayload.slice(5);
     try {
       const mongoose = require('mongoose');
       if (mongoose.connection && mongoose.connection.readyState === 1) {
         const ScheduledMessage = mongoose.model('ScheduledMessage');
-        const activeUsage = await ScheduledMessage.findOne({
-          status: { $in: ['pending', 'processing'] },
+        const excludeList = Array.isArray(excludeMessageIds)
+          ? excludeMessageIds.filter(Boolean)
+          : (excludeMessageIds ? [excludeMessageIds] : []);
+        const filter = {
+          mediaPurged: { $ne: true },
           $or: [
             { mediaData: storedPayload },
             { 'mediaList.data': storedPayload }
           ]
-        }).select('_id').lean();
+        };
+        if (excludeList.length > 0) {
+          filter._id = { $nin: excludeList };
+        }
+        const activeUsage = await ScheduledMessage.findOne(filter).select('_id').lean();
 
         if (activeUsage) {
-          // File is still referenced by other pending recipients in a batch send — keep it intact!
+          // File is still referenced by another active/history message — keep it intact!
           return;
         }
       }

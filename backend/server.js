@@ -878,10 +878,22 @@ async function verifySchedulerAccess(req) {
     } catch (e) {}
   }
 
-  const waStatus = whatsapp.getStatus(sessionId);
-  const profile = whatsapp.getConnectedProfile(sessionId);
-  const isLinked = Boolean(profile?.phone || account.linkedWhatsAppPhone);
-  if (waStatus !== 'connected' || !isLinked) {
+  let waStatus = whatsapp.getStatus(sessionId);
+  let profile = whatsapp.getConnectedProfile(sessionId);
+  const hasCreds = await whatsapp.hasSavedCredentials(sessionId).catch(() => false);
+  let isLinked = Boolean(profile?.phone || account.linkedWhatsAppPhone || hasCreds);
+
+  // If socket is temporarily reconnecting ('connecting') or unloaded in memory despite saved DB credentials,
+  // wait/auto-restore briefly instead of falsely telling a connected user to re-scan QR!
+  if (waStatus !== 'connected' && isLinked) {
+    await whatsapp.getEffectiveSessionAsync(sessionId).catch(() => null);
+    waStatus = whatsapp.getStatus(sessionId);
+    profile = whatsapp.getConnectedProfile(sessionId);
+    isLinked = Boolean(profile?.phone || account.linkedWhatsAppPhone || hasCreds);
+  }
+
+  const isAllowableState = waStatus === 'connected' || (waStatus === 'connecting' && hasCreds);
+  if (!isAllowableState || !isLinked) {
     return {
       ok: false,
       status: 400,
@@ -1086,9 +1098,21 @@ app.post('/api/messages', async (req, res) => {
     }
 
     // Offload media to VPS disk ONCE so all batch recipients share the same file without redundant disk writes!
-    const { saveMediaToDisk } = require('./mediaStorage');
+    const { saveMediaToDisk, readMediaBuffer } = require('./mediaStorage');
+    const persistPayloadToDisk = async (payload, name, type) => {
+      if (!payload) return payload;
+      if (typeof payload === 'string' && payload.startsWith('disk:')) return payload;
+      if (typeof payload === 'string' && payload.startsWith('/api/media/')) {
+        const buf = await readMediaBuffer(payload).catch(() => null);
+        if (buf && buf.length > 0) {
+          return await saveMediaToDisk(buf.toString('base64'), name, type);
+        }
+      }
+      return await saveMediaToDisk(payload, name, type);
+    };
+
     if (finalMediaData && !finalMediaData.startsWith('disk:')) {
-      finalMediaData = await saveMediaToDisk(finalMediaData, finalMediaName, finalMediaType);
+      finalMediaData = await persistPayloadToDisk(finalMediaData, finalMediaName, finalMediaType);
     }
     if (Array.isArray(finalMediaList) && finalMediaList.length > 0) {
       if (finalMediaList.length === 1 && finalMediaData && finalMediaData.startsWith('disk:')) {
@@ -1103,10 +1127,7 @@ app.post('/api/messages', async (req, res) => {
         }];
       } else {
         finalMediaList = await Promise.all(finalMediaList.map(async (item) => {
-          let itemData = item.data;
-          if (itemData && !itemData.startsWith('disk:')) {
-            itemData = await saveMediaToDisk(itemData, item.name, item.type);
-          }
+          const itemData = await persistPayloadToDisk(item.data, item.name, item.type);
           return {
             id: item.id || String(Date.now()),
             type: item.type,
@@ -1141,7 +1162,8 @@ app.post('/api/messages', async (req, res) => {
         finalMediaName,
         finalMediaList,
         hasPoll ? pollData : null,
-        Array.isArray(mentions) ? mentions : []
+        Array.isArray(mentions) ? mentions : [],
+        senderPhone
       );
 
       createdMessages.push({

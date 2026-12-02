@@ -739,6 +739,7 @@ function getCleanContactName(name) {
 // ─── Scheduled Message Model ──────────────────────────────────────────────────
 const ScheduledMessageSchema = new mongoose.Schema({
   sessionId: { type: String, required: true },
+  senderPhone: { type: String, default: null }, // Normalized sender WhatsApp digits for quota & cross-relink history continuity
   encryptedNumber: { type: String, required: true }, // Encrypted recipient
   encryptedRecipientName: { type: String, default: '' }, // Encrypted display name
   encryptedMessageText: { type: String, default: '' }, // Encrypted message body / caption
@@ -773,6 +774,7 @@ const ScheduledMessageSchema = new mongoose.Schema({
 
 ScheduledMessageSchema.index({ sessionId: 1, scheduledAt: 1 });
 ScheduledMessageSchema.index({ sessionId: 1, createdAt: -1 });
+ScheduledMessageSchema.index({ senderPhone: 1, createdAt: -1 });
 ScheduledMessageSchema.index({ status: 1, scheduledAt: 1 });
 ScheduledMessageSchema.index({ waMessageId: 1 });
 ScheduledMessageSchema.index({ 'rawMessageMap.$**': 1 });
@@ -802,11 +804,12 @@ async function enforceRollingCap(sessionId) {
         sessionId,
         _id: { $nin: keepIds }
       }).lean();
+      const toDeleteIds = toDelete.map(m => m._id);
       for (const m of toDelete) {
-        if (m.mediaData) await removeMediaFile(m.mediaData);
+        if (m.mediaData) await removeMediaFile(m.mediaData, toDeleteIds);
         if (Array.isArray(m.mediaList)) {
           for (const item of m.mediaList) {
-            if (item && item.data) await removeMediaFile(item.data);
+            if (item && item.data) await removeMediaFile(item.data, toDeleteIds);
           }
         }
       }
@@ -818,6 +821,43 @@ async function enforceRollingCap(sessionId) {
   } catch (err) {
     console.error('[DB] Error enforcing rolling cap:', err.message);
   }
+}
+
+/** Builds a normalized digit string and MongoDB filter matching the same WhatsApp number across accounts/re-logins. */
+function getSenderPhoneFilter(rawPhone) {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (digits.length < 7) return null;
+  if (digits.length >= 10) {
+    return {
+      $or: [
+        { senderPhone: digits },
+        { senderPhone: { $regex: `${digits.slice(-10)}$` } }
+      ]
+    };
+  }
+  return { senderPhone: digits };
+}
+
+/** Resolves the connected/linked WhatsApp digits for a given sessionId (AuthAccount or legacy User). */
+async function resolveLinkedPhoneForSession(sessionId) {
+  if (!sessionId) return null;
+  try {
+    if (sessionId.startsWith('user_acc_')) {
+      const accountId = sessionId.replace('user_acc_', '');
+      if (mongoose.Types.ObjectId.isValid(accountId)) {
+        const acc = await AuthAccount.findById(accountId).select('linkedWhatsAppPhone').lean();
+        if (acc?.linkedWhatsAppPhone) {
+          return String(acc.linkedWhatsAppPhone).replace(/\D/g, '') || null;
+        }
+      }
+    }
+    const waUser = await User.findOne({ sessionId }).select('phoneNumber').lean();
+    if (waUser?.phoneNumber && waUser.phoneNumber !== 'unknown') {
+      const d = String(waUser.phoneNumber).replace(/\D/g, '');
+      return d.length >= 7 ? d : null;
+    }
+  } catch (_) {}
+  return null;
 }
 
 /**
@@ -921,9 +961,14 @@ async function getUserMonthlyQuota(sessionId) {
     cycleEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 0, 0, 0));
   }
 
-  // Count scheduled messages within current cycle window
+  // Count scheduled messages within current cycle window (scoped by sessionId OR linked WhatsApp number so logout/reconnect never resets quota)
+  const linkedDigits = (userAccount?.linkedWhatsAppPhone ? String(userAccount.linkedWhatsAppPhone).replace(/\D/g, '') : null)
+    || await resolveLinkedPhoneForSession(sessionId);
+  const phoneFilter = getSenderPhoneFilter(linkedDigits);
+  const ownerFilter = phoneFilter ? { $or: [{ sessionId }, phoneFilter] } : { sessionId };
+
   const cycleMessages = await ScheduledMessage.find({
-    sessionId,
+    ...ownerFilter,
     createdAt: { $gte: cycleStart, $lt: cycleEnd }
   }).lean();
 
@@ -1021,8 +1066,9 @@ function toSqliteUtc(dateInput) {
 
 // ─── Message Query Functions ──────────────────────────────────────────────────
 
-async function insertMessage(sessionId, phone, message, scheduledAt, recipientName = null, mediaType = null, mediaData = null, mediaName = null, mediaList = [], pollData = null, mentions = []) {
+async function insertMessage(sessionId, phone, message, scheduledAt, recipientName = null, mediaType = null, mediaData = null, mediaName = null, mediaList = [], pollData = null, mentions = [], senderPhone = null) {
   const schedDate = new Date(scheduledAt);
+  const cleanSenderDigits = String(senderPhone || (await resolveLinkedPhoneForSession(sessionId)) || '').replace(/\D/g, '') || null;
 
   let cleanMediaData = mediaData;
   if (cleanMediaData && !cleanMediaData.startsWith('disk:')) {
@@ -1060,6 +1106,7 @@ async function insertMessage(sessionId, phone, message, scheduledAt, recipientNa
 
   const msg = new ScheduledMessage({
     sessionId,
+    senderPhone: cleanSenderDigits,
     encryptedNumber: encrypt(phone),
     encryptedRecipientName: encrypt(recipientName),
     encryptedMessageText: encrypt(message || ''),
@@ -1155,8 +1202,16 @@ async function getAllMessages(sessionId, browserSessionId = null) {
   }
 
   sessionIds = Array.from(new Set(sessionIds.filter(Boolean)));
-  // Fetch messages strictly scoped to this user's session with positive projection
-  const docs = await ScheduledMessage.find({ sessionId: { $in: sessionIds } })
+  // Also include messages belonging to this user's verified linked WhatsApp number
+  // so reconnecting or re-logging in with the same number retains full history.
+  const linkedPhone = await resolveLinkedPhoneForSession(sessionId);
+  const phoneFilter = getSenderPhoneFilter(linkedPhone);
+  const ownerQuery = phoneFilter
+    ? { $or: [{ sessionId: { $in: sessionIds } }, phoneFilter] }
+    : { sessionId: { $in: sessionIds } };
+
+  // Fetch messages strictly scoped to this user's session / linked number with positive projection
+  const docs = await ScheduledMessage.find(ownerQuery)
     .select({
       _id: 1,
       sessionId: 1,
@@ -1327,11 +1382,12 @@ async function purgeOldMediaData() {
       ]
     }).lean();
 
+    const oldDocIds = oldDocs.map(d => d._id);
     for (const doc of oldDocs) {
-      if (doc.mediaData) await removeMediaFile(doc.mediaData);
+      if (doc.mediaData) await removeMediaFile(doc.mediaData, oldDocIds);
       if (Array.isArray(doc.mediaList)) {
         for (const item of doc.mediaList) {
-          if (item && item.data) await removeMediaFile(item.data);
+          if (item && item.data) await removeMediaFile(item.data, oldDocIds);
         }
       }
     }
@@ -1404,10 +1460,10 @@ async function deleteMessage(sessionId, id) {
   try {
     const msg = await ScheduledMessage.findById(id).lean();
     if (msg) {
-      if (msg.mediaData) await removeMediaFile(msg.mediaData);
+      if (msg.mediaData) await removeMediaFile(msg.mediaData, id);
       if (Array.isArray(msg.mediaList)) {
         for (const item of msg.mediaList) {
-          if (item && item.data) await removeMediaFile(item.data);
+          if (item && item.data) await removeMediaFile(item.data, id);
         }
       }
     }
@@ -1418,12 +1474,13 @@ async function deleteMessage(sessionId, id) {
 
 async function purgeSessionData(sessionId) {
   try {
+    // Only clear transient WhatsApp contact directory cache on disconnect.
+    // Keep ScheduledMessage history and User plan/quota intact across disconnects & re-logins
+    // so users keep their scheduled history and cannot reset monthly quotas by disconnecting.
     await Contact.deleteMany({ sessionId });
-    await ScheduledMessage.deleteMany({ sessionId });
-    await User.deleteMany({ sessionId });
-    console.log(`[DB] Purged session data for ${sessionId}.`);
+    console.log(`[DB] Cleared transient contact cache for ${sessionId} (history & quota preserved).`);
   } catch (err) {
-    console.error(`[DB] Error purging session data for ${sessionId}:`, err.message);
+    console.error(`[DB] Error clearing session cache for ${sessionId}:`, err.message);
   }
 }
 
