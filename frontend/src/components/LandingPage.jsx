@@ -20,6 +20,12 @@ const FEATURED_BADGES = [
     src: 'https://cdn-b.saashub.com/img/badges/approved-color.png?v=1',
     alt: 'WA Scheduler on SaaSHub',
   },
+  {
+    id: 'launchbuff',
+    href: 'https://launchbuff.com/products/wa-scheduler-0mmaj4',
+    src: 'https://launchbuff.com/badge-featured-light.svg',
+    alt: 'Featured on LaunchBuff',
+  },
 ];
 
 // Repeat badges inside one marquee half-track so the slider stays full & seamless at any badge count.
