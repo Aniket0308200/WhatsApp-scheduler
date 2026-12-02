@@ -1094,7 +1094,7 @@ async function _performInitWhatsApp(sessionId) {
       }
 
       // If retry #2+ still happens for a personal peer/device, purge its stale Signal session(s)
-      // through sock.authState.keys.set (clears BOTH makeCacheableSignalKeyStore RAM cache AND MongoDB)
+      // after Baileys' current transaction settles (clears BOTH makeCacheableSignalKeyStore RAM cache AND MongoDB)
       if (retryCount >= 2) {
         const decodedP = jidDecode(participantJid);
         if (decodedP?.user) {
@@ -1102,31 +1102,37 @@ async function _performInitWhatsApp(sessionId) {
           const lastHealedAt = personalRetryHealTracker.get(healSessionKey) || 0;
           if (Date.now() - lastHealedAt > 15_000) {
             personalRetryHealTracker.set(healSessionKey, Date.now());
-            try {
-              const userPrefixes = [decodedP.user];
-              if (isParticipantMeLid && myId) {
-                const myUser = jidDecode(myId)?.user;
-                if (myUser && !userPrefixes.includes(myUser)) userPrefixes.push(myUser);
-              }
-              const regexPattern = `^session:(${userPrefixes.map(u => u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.`;
-              const staleDocs = await db.AuthSession.find({
-                sessionId: activeAuthNs,
-                key: { $regex: regexPattern }
-              }).select('key').lean();
-
-              const sessionClearMap = {
-                [`${decodedP.user}.${decodedP.device || 0}`]: null
-              };
-              for (const d of staleDocs || []) {
-                if (d?.key?.startsWith('session:')) {
-                  sessionClearMap[d.key.slice('session:'.length)] = null;
+            setTimeout(async () => {
+              try {
+                const userPrefixes = [decodedP.user];
+                const decodedTarget = targetRemoteJid ? jidDecode(targetRemoteJid) : null;
+                if (decodedTarget?.user && !userPrefixes.includes(decodedTarget.user)) {
+                  userPrefixes.push(decodedTarget.user);
                 }
+                if (isParticipantMeLid && myId) {
+                  const myUser = jidDecode(myId)?.user;
+                  if (myUser && !userPrefixes.includes(myUser)) userPrefixes.push(myUser);
+                }
+                const regexPattern = `^session:(${userPrefixes.map(u => u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.`;
+                const staleDocs = await db.AuthSession.find({
+                  sessionId: activeAuthNs,
+                  key: { $regex: regexPattern }
+                }).select('key').lean();
+
+                const sessionClearMap = {
+                  [`${decodedP.user}.${decodedP.device || 0}`]: null
+                };
+                for (const d of staleDocs || []) {
+                  if (d?.key?.startsWith('session:')) {
+                    sessionClearMap[d.key.slice('session:'.length)] = null;
+                  }
+                }
+                await sock.authState?.keys?.set?.({ session: sessionClearMap });
+                console.warn(`[WA] [${sessionId}] 🧹 Purged ${Object.keys(sessionClearMap).length} stale personal Signal session(s) for ${userPrefixes.join(', ')} after retry #${retryCount}`);
+              } catch (healErr) {
+                console.warn(`[WA] [${sessionId}] Stale session purge note:`, healErr.message);
               }
-              await sock.authState?.keys?.set?.({ session: sessionClearMap });
-              console.warn(`[WA] [${sessionId}] 🧹 Purged ${Object.keys(sessionClearMap).length} stale personal Signal session(s) for ${userPrefixes.join(', ')} after retry #${retryCount}`);
-            } catch (healErr) {
-              console.warn(`[WA] [${sessionId}] Stale session purge note:`, healErr.message);
-            }
+            }, 600);
           }
         }
       }
@@ -1714,9 +1720,13 @@ async function sendMessage(sessionId, phone, text, mediaType = null, mediaData =
         if (lowerPath.endsWith('.jpg') || lowerPath.endsWith('.jpeg')) detectedMime = 'image/jpeg';
         else if (lowerPath.endsWith('.png')) detectedMime = 'image/png';
         else if (lowerPath.endsWith('.webp')) detectedMime = 'image/webp';
-        else if (lowerPath.endsWith('.mp4')) detectedMime = 'video/mp4';
+        else if (lowerPath.endsWith('.mp4')) detectedMime = mediaType === 'audio' ? 'audio/mp4' : 'video/mp4';
+        else if (lowerPath.endsWith('.m4a')) detectedMime = 'audio/mp4';
         else if (lowerPath.endsWith('.mp3')) detectedMime = 'audio/mpeg';
-        else if (lowerPath.endsWith('.ogg')) detectedMime = 'audio/ogg; codecs=opus';
+        else if (lowerPath.endsWith('.ogg') || lowerPath.endsWith('.opus')) detectedMime = 'audio/ogg; codecs=opus';
+        else if (lowerPath.endsWith('.wav')) detectedMime = 'audio/wav';
+        else if (lowerPath.endsWith('.aac')) detectedMime = 'audio/aac';
+        else if (lowerPath.endsWith('.webm')) detectedMime = 'audio/webm';
         else if (lowerPath.endsWith('.pdf')) detectedMime = 'application/pdf';
       } else if (typeof targetPayload === 'string' && (targetPayload.startsWith('http://') || targetPayload.startsWith('https://'))) {
         const axios = require('axios');
@@ -1765,11 +1775,15 @@ async function sendMessage(sessionId, phone, text, mediaType = null, mediaData =
         };
       } else if (mediaType === 'audio') {
         let audioMime = detectedMime || 'audio/mp4';
-        if (mediaName && mediaName.toLowerCase().endsWith('.mp3')) audioMime = 'audio/mpeg';
-        else if (mediaName && mediaName.toLowerCase().endsWith('.ogg')) audioMime = 'audio/ogg; codecs=opus';
-        else if (mediaName && (mediaName.toLowerCase().endsWith('.m4a') || mediaName.toLowerCase().endsWith('.mp4'))) audioMime = 'audio/mp4';
-        else if (mediaName && mediaName.toLowerCase().endsWith('.wav')) audioMime = 'audio/wav';
+        const lowerAudioName = (mediaName || '').toLowerCase();
+        if (lowerAudioName.endsWith('.mp3')) audioMime = 'audio/mpeg';
+        else if (lowerAudioName.endsWith('.ogg') || lowerAudioName.endsWith('.opus')) audioMime = 'audio/ogg; codecs=opus';
+        else if (lowerAudioName.endsWith('.m4a') || lowerAudioName.endsWith('.mp4')) audioMime = 'audio/mp4';
+        else if (lowerAudioName.endsWith('.aac')) audioMime = 'audio/aac';
+        else if (lowerAudioName.endsWith('.webm')) audioMime = 'audio/webm';
+        else if (lowerAudioName.endsWith('.wav')) audioMime = 'audio/wav';
 
+        console.log(`[WA] [${sessionId}] Delivering audio (${audioMime}, ${buffer.length} bytes, name=${mediaName || 'audio'}) to ${jid}`);
         messagePayload = {
           audio: buffer,
           mimetype: audioMime,
@@ -1948,11 +1962,19 @@ async function sendMessage(sessionId, phone, text, mediaType = null, mediaData =
       }
     }
 
-    if (text && text.trim() && (mediaType === 'poll' || (pollData && pollData.question))) {
+    const supportsCaptionInPayload = !['poll', 'audio', 'sticker'].includes(mediaType) && !(pollData && pollData.question);
+    if (text && text.trim() && !supportsCaptionInPayload && mediaType) {
       try {
-        await session.sock.sendMessage(jid, { text: text.trim() }, sendOptions);
+        const preambleRes = await session.sock.sendMessage(jid, { text: text.trim() }, sendOptions);
+        if (preambleRes?.key?.id) {
+          if (!session.messageCache) session.messageCache = new Map();
+          session.messageCache.set(
+            preambleRes.key.id,
+            preambleRes.message || proto.Message.fromObject({ conversation: text.trim() })
+          );
+        }
       } catch (e) {
-        console.warn(`[WA] [${sessionId}] Could not send preamble text before poll:`, e.message);
+        console.warn(`[WA] [${sessionId}] Could not send preamble text before ${mediaType}:`, e.message);
       }
     }
 

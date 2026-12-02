@@ -34,7 +34,10 @@ async function saveMediaToDisk(payload, filename = null, mimeType = null) {
           else if (m.includes('png')) ext = 'png';
           else if (m.includes('webp')) ext = 'webp';
           else if (m.includes('gif')) ext = 'gif';
-          else if (m.includes('mp4')) ext = 'mp4';
+          else if (m.includes('mp4') || m.includes('m4a')) ext = 'm4a';
+          else if (m.includes('aac')) ext = 'aac';
+          else if (m.includes('opus')) ext = 'opus';
+          else if (m.includes('webm')) ext = 'webm';
           else if (m.includes('mpeg') || m.includes('mp3')) ext = 'mp3';
           else if (m.includes('pdf')) ext = 'pdf';
           else if (m.includes('ogg')) ext = 'ogg';

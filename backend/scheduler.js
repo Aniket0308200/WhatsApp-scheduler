@@ -128,6 +128,31 @@ async function processAllDueMessages() {
                   await new Promise(r => setTimeout(r, 800));
                 }
               }
+
+              // If a poll was also attached alongside media/audio, deliver it right after the media items
+              if (msg.pollData && msg.pollData.question) {
+                await new Promise(r => setTimeout(r, 800));
+                const pollPromise = whatsapp.sendMessage(
+                  effectiveSessionId,
+                  msg.phone,
+                  '',
+                  'poll',
+                  null,
+                  null,
+                  msg.pollData,
+                  msg.mentions || []
+                );
+                const pollTimeoutPromise = new Promise((_, reject) =>
+                  setTimeout(() => reject(new Error('WhatsApp poll delivery timed out after 120s')), 120_000)
+                );
+
+                lastResult = await Promise.race([pollPromise, pollTimeoutPromise]);
+                const pollWaId = lastResult?.id || lastResult?.key?.id;
+                if (pollWaId && lastResult?.message) {
+                  whatsapp.cacheMessage(effectiveSessionId, pollWaId, lastResult.message);
+                  batchRawMessages[pollWaId] = JSON.stringify(lastResult.message, BufferJSON.replacer);
+                }
+              }
             } else {
               // Single media, poll, or pure text message
               const sendPromise = whatsapp.sendMessage(
