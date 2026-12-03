@@ -33,7 +33,7 @@ const path = require('path');
 const fs = require('fs');
 const db = require('./db');
 const { Contact } = db;
-const { formatStickerBuffer, formatGifBuffer } = require('./mediaHelper');
+const { formatStickerBuffer, formatGifBuffer, formatAudioBuffer } = require('./mediaHelper');
 const { readMediaBuffer } = require('./mediaStorage');
 
 const SESSIONS_ROOT = path.join(__dirname, '..', 'data', 'session');
@@ -1721,20 +1721,33 @@ async function sendMessage(sessionId, phone, text, mediaType = null, mediaData =
           mimetype: 'video/mp4'
         };
       } else if (mediaType === 'audio') {
-        let audioMime = detectedMime || 'audio/mp4';
+        let rawAudioMime = detectedMime || 'audio/mp4';
         const lowerAudioName = (mediaName || '').toLowerCase();
-        if (lowerAudioName.endsWith('.mp3')) audioMime = 'audio/mpeg';
-        else if (lowerAudioName.endsWith('.ogg') || lowerAudioName.endsWith('.opus')) audioMime = 'audio/ogg; codecs=opus';
-        else if (lowerAudioName.endsWith('.m4a') || lowerAudioName.endsWith('.mp4')) audioMime = 'audio/mp4';
-        else if (lowerAudioName.endsWith('.aac')) audioMime = 'audio/aac';
-        else if (lowerAudioName.endsWith('.webm')) audioMime = 'audio/webm';
-        else if (lowerAudioName.endsWith('.wav')) audioMime = 'audio/wav';
+        if (lowerAudioName.endsWith('.mp3')) rawAudioMime = 'audio/mpeg';
+        else if (lowerAudioName.endsWith('.ogg') || lowerAudioName.endsWith('.opus')) rawAudioMime = 'audio/ogg; codecs=opus';
+        else if (lowerAudioName.endsWith('.m4a') || lowerAudioName.endsWith('.mp4')) rawAudioMime = 'audio/mp4';
+        else if (lowerAudioName.endsWith('.aac')) rawAudioMime = 'audio/aac';
+        else if (lowerAudioName.endsWith('.webm')) rawAudioMime = 'audio/webm';
+        else if (lowerAudioName.endsWith('.wav')) rawAudioMime = 'audio/wav';
 
-        console.log(`[WA] [${sessionId}] Delivering audio (${audioMime}, ${buffer.length} bytes, name=${mediaName || 'audio'}) to ${jid}`);
+        const formattedAudio = await formatAudioBuffer(buffer, mediaName || '', rawAudioMime);
+        let audioDurationSec;
+        try {
+          const mm = await import('music-metadata');
+          const meta = await mm.parseBuffer(formattedAudio.buffer, formattedAudio.mimetype, { duration: true });
+          if (meta?.format?.duration && Number.isFinite(meta.format.duration)) {
+            audioDurationSec = Math.max(1, Math.round(meta.format.duration));
+          }
+        } catch (_) {}
+
+        console.log(
+          `[WA] [${sessionId}] Delivering audio (${formattedAudio.mimetype}, ${formattedAudio.buffer.length} bytes, converted=${formattedAudio.converted}, seconds=${audioDurationSec ?? 'auto'}, name=${mediaName || 'audio'}) to ${jid}`
+        );
         messagePayload = {
-          audio: buffer,
-          mimetype: audioMime,
-          ptt: false
+          audio: formattedAudio.buffer,
+          mimetype: formattedAudio.mimetype,
+          ptt: false,
+          ...(audioDurationSec ? { seconds: audioDurationSec } : {})
         };
       } else if (mediaType === 'sticker') {
         const stickerBuffer = await formatStickerBuffer(buffer);

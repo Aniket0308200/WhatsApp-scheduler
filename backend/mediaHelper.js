@@ -81,8 +81,77 @@ async function formatGifBuffer(buffer) {
   }
 }
 
+/**
+ * Ensures any uploaded audio buffer (.wav, .webm, .ogg, .aac, .mp3, etc.) is converted into
+ * WhatsApp-compatible AAC-in-MP4 (.m4a, mimetype 'audio/mp4') so Android, iOS, and Desktop play it reliably.
+ */
+async function formatAudioBuffer(buffer, originalName = '', detectedMime = '') {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error('Audio buffer is empty.');
+  }
+
+  const lowerName = String(originalName || '').toLowerCase();
+  const lowerMime = String(detectedMime || '').toLowerCase();
+  const isWav =
+    (buffer.length >= 12 && buffer.slice(0, 4).toString('ascii') === 'RIFF' && buffer.slice(8, 12).toString('ascii') === 'WAVE') ||
+    lowerName.endsWith('.wav') ||
+    lowerMime.includes('wav');
+  const isMp4Container = buffer.length >= 16 && buffer.indexOf(Buffer.from('ftyp')) >= 4 && buffer.indexOf(Buffer.from('ftyp')) <= 16;
+
+  let inputExt = 'audio';
+  if (isWav) inputExt = 'wav';
+  else if (lowerName.endsWith('.mp3') || lowerMime.includes('mpeg')) inputExt = 'mp3';
+  else if (lowerName.endsWith('.ogg') || lowerName.endsWith('.opus') || lowerMime.includes('ogg') || lowerMime.includes('opus')) inputExt = 'ogg';
+  else if (lowerName.endsWith('.webm') || lowerMime.includes('webm')) inputExt = 'webm';
+  else if (lowerName.endsWith('.aac') || lowerMime.includes('aac')) inputExt = 'aac';
+  else if (lowerName.endsWith('.m4a') || lowerName.endsWith('.mp4') || isMp4Container) inputExt = 'm4a';
+
+  const id = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const tmpIn = path.join(os.tmpdir(), `wa_aud_in_${id}.${inputExt}`);
+  const tmpOut = path.join(os.tmpdir(), `wa_aud_out_${id}.m4a`);
+
+  try {
+    await fs.promises.writeFile(tmpIn, buffer);
+    // Transcode to standard WhatsApp-compatible AAC-LC inside faststart M4A container
+    execSync(
+      `ffmpeg -y -i "${tmpIn}" -vn -c:a aac -b:a 128k -ar 44100 -movflags +faststart "${tmpOut}"`,
+      { stdio: 'ignore', timeout: 30000 }
+    );
+    const outBuffer = await fs.promises.readFile(tmpOut);
+    if (outBuffer && outBuffer.length > 0) {
+      return {
+        buffer: outBuffer,
+        mimetype: 'audio/mp4',
+        converted: true
+      };
+    }
+  } catch (err) {
+    console.warn('[mediaHelper] Audio ffmpeg conversion warning:', err.message);
+    if (isWav || inputExt === 'webm') {
+      throw new Error(`Audio format (.${inputExt}) requires ffmpeg conversion on server: ${err.message}`);
+    }
+  } finally {
+    try { await fs.promises.unlink(tmpIn); } catch {}
+    try { await fs.promises.unlink(tmpOut); } catch {}
+  }
+
+  // Fallback if ffmpeg is unavailable for already-native formats (.mp3 / .m4a / .ogg)
+  let fallbackMime = detectedMime || 'audio/mp4';
+  if (inputExt === 'mp3') fallbackMime = 'audio/mpeg';
+  else if (inputExt === 'ogg') fallbackMime = 'audio/ogg; codecs=opus';
+  else if (inputExt === 'aac') fallbackMime = 'audio/aac';
+  else if (inputExt === 'm4a') fallbackMime = 'audio/mp4';
+
+  return {
+    buffer,
+    mimetype: fallbackMime,
+    converted: false
+  };
+}
+
 module.exports = {
   formatStickerBuffer,
-  formatGifBuffer
+  formatGifBuffer,
+  formatAudioBuffer
 };
 
