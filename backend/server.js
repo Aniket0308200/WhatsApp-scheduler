@@ -892,7 +892,7 @@ async function verifySchedulerAccess(req) {
     isLinked = Boolean(profile?.phone || account.linkedWhatsAppPhone || hasCreds);
   }
 
-  const isAllowableState = waStatus === 'connected' || (waStatus === 'connecting' && hasCreds);
+  const isAllowableState = waStatus === 'connected' || ((waStatus === 'connecting' || hasCreds) && isLinked);
   if (!isAllowableState || !isLinked) {
     return {
       ok: false,
@@ -1107,6 +1107,9 @@ app.post('/api/messages', async (req, res) => {
         if (buf && buf.length > 0) {
           return await saveMediaToDisk(buf.toString('base64'), name, type);
         }
+        const expiredErr = new Error('Source media file is no longer available (>48h expired). Please re-attach the media file.');
+        expiredErr.statusCode = 400;
+        throw expiredErr;
       }
       return await saveMediaToDisk(payload, name, type);
     };
@@ -1206,7 +1209,7 @@ app.post('/api/messages', async (req, res) => {
     }
   } catch (err) {
     console.error('[Schedule Error]', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
 
@@ -1244,7 +1247,16 @@ app.delete('/api/messages/:id', async (req, res) => {
 async function getSenderPhoneFromSession(req) {
   const profile = whatsapp.getConnectedProfile(req.sessionId);
   if (profile && profile.phone) return profile.phone;
-  return await whatsapp.getPhoneFromSession(req.sessionId);
+  const credsPhone = await whatsapp.getPhoneFromSession(req.sessionId);
+  if (credsPhone) return credsPhone;
+  if (req.sessionId && String(req.sessionId).startsWith('user_acc_')) {
+    try {
+      const accountId = String(req.sessionId).replace('user_acc_', '');
+      const account = await db.AuthAccount.findById(accountId).select('linkedWhatsAppPhone').lean();
+      if (account?.linkedWhatsAppPhone) return account.linkedWhatsAppPhone;
+    } catch (_) {}
+  }
+  return null;
 }
 
 // ─── Global Error Handler ─────────────────────────────────────────────────────

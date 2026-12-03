@@ -22,6 +22,8 @@ const {
   jidNormalizedUser,
   areJidsSameUser,
   isJidGroup,
+  isPnUser,
+  isLidUser,
 } = require('@whiskeysockets/baileys');
 
 const { NodeCache } = require('@cacheable/node-cache');
@@ -186,8 +188,10 @@ async function getEffectiveSessionAsync(sessionId) {
     }
   }
 
-  // Auto-restore on demand if credentials exist for this specific session
-  if (sessionId && !sessions.has(sessionId)) {
+  // Auto-restore on demand if registered credentials exist (even if previous session entry is disconnected)
+  const latest = sessions.get(sessionId);
+  const needsRestore = !latest || (latest.status === 'disconnected' && !latest.isPendingPairingScan && !latest.qrBase64 && !latest.pairingCode);
+  if (sessionId && needsRestore) {
     const hasCreds = await hasSavedCredentials(sessionId);
     if (hasCreds) {
       try {
@@ -204,6 +208,11 @@ async function getEffectiveSessionAsync(sessionId) {
   return sessions.get(sessionId) || null;
 }
 
+/** Helper to check if parsed auth creds represent a completed pairing (not half-paired pairingCode state). */
+function isRegisteredCreds(creds) {
+  return Boolean(creds && (creds.registered || (creds.me?.id && creds.account)));
+}
+
 /** Returns true if this session has saved, registered credentials in MongoDB. */
 async function hasSavedCredentials(sessionId) {
   if (!sessionId) return false;
@@ -211,7 +220,7 @@ async function hasSavedCredentials(sessionId) {
     const doc = await findAuthSessionDoc(sessionId, 'creds');
     if (!doc || !doc.value) return false;
     const creds = JSON.parse(doc.value, BufferJSON.reviver);
-    return Boolean(creds && (creds.me?.id || creds.registered));
+    return isRegisteredCreds(creds);
   } catch (_) {
     return false;
   }
@@ -352,6 +361,7 @@ async function getPhoneFromSession(sessionId) {
 function saveContactsCacheToFile(session) {
   try {
     const contactsPath = path.join(SESSIONS_ROOT, session.sessionId, 'contacts.json');
+    fs.mkdirSync(path.dirname(contactsPath), { recursive: true });
     fs.writeFileSync(contactsPath, JSON.stringify(session.contactCache, null, 2), 'utf8');
   } catch (err) {
     console.error(`[WA] [${session.sessionId}] Failed to save contacts cache to file:`, err.message);
@@ -973,14 +983,17 @@ async function _performInitWhatsApp(sessionId) {
       userDevicesCache: session.userDevicesCache,
       getMessage,
       printQRInTerminal: false,
-      browser: Browsers.ubuntu('Chrome'),
+      browser: Browsers.macOS('Chrome'),
       syncFullHistory: false,
       generateHighQualityLinkPreview: false,
       markOnlineOnConnect: true,
-      keepAliveIntervalMs: 15_000,
+      keepAliveIntervalMs: 30_000,
       retryRequestDelayMs: 250,
-      connectTimeoutMs: 30_000,
+      maxMsgRetryCount: 5,
+      connectTimeoutMs: 60_000,
       defaultQueryTimeoutMs: 60_000,
+      enableAutoSessionRecreation: true,
+      enableRecentMessageCache: true,
       emitOwnEvents: true,
     });
 
@@ -1007,7 +1020,7 @@ async function _performInitWhatsApp(sessionId) {
   }
 
   // ── Delivery & Read receipts ──────────────────────────────────────────────
-  sock.ev.on('messages.update', (updates) => {
+  sock.ev.on('messages.update', async (updates) => {
     for (const { key, update } of updates) {
       if (!key?.id) continue;
       const statusNum = typeof update?.status === 'number' ? update.status : null;
@@ -1017,7 +1030,7 @@ async function _performInitWhatsApp(sessionId) {
       // 3 = DELIVERY_ACK, 4 = READ, 5 = PLAYED
       const receiptStatus = statusNum >= 4 ? 'read' : statusNum === 3 ? 'delivered' : null;
       if (receiptStatus && messageStatusListener) {
-        const currentPhone = session.connectedProfile.phone || getPhoneFromSession(sessionId);
+        const currentPhone = session.connectedProfile.phone || await getPhoneFromSession(sessionId);
         if (currentPhone) {
           Promise.resolve(messageStatusListener(currentPhone, key.id, receiptStatus))
             .catch((err) => console.error(`[WA] [${sessionId}] Receipt persistence error:`, err.message));
@@ -1026,11 +1039,7 @@ async function _performInitWhatsApp(sessionId) {
     }
   });
 
-  // ── Personal 1-on-1 ACK error & Retry self-healing (leaves Groups untouched) ──
-  const isProdNs = process.env.NODE_ENV === 'production';
-  const activeAuthNs = isProdNs ? `prod_${sessionId}` : `dev_${sessionId}`;
-  const personalRetryHealTracker = new Map();
-
+  // ── Personal 1-on-1 ACK error & Retry diagnostics (Baileys v7 handles native @lid retries) ──
   sock.ws.on('CB:ack,class:message', (node) => {
     const attrs = node?.attrs;
     if (!attrs?.error) return;
@@ -1041,7 +1050,7 @@ async function _performInitWhatsApp(sessionId) {
     }
   });
 
-  sock.ws.on('CB:receipt', async (node) => {
+  sock.ws.on('CB:receipt', (node) => {
     try {
       const attrs = node?.attrs || {};
       if (attrs.type !== 'retry') return;
@@ -1059,110 +1068,22 @@ async function _performInitWhatsApp(sessionId) {
         `[WA] [${sessionId}] ↻ Personal retry #${retryCount} id=${msgId} from=${fromJid} participant=${participantJid} recipient=${recipientJid}`
       );
 
-      // Invalidate cached device lists so fresh companion devices/key-indexes are fetched
+      // Invalidate cached device lists so fresh companion devices/key-indexes are fetched on native retry
       for (const j of [fromJid, participantJid, recipientJid, sock.authState?.creds?.me?.id, sock.authState?.creds?.me?.lid]) {
         const u = j ? jidDecode(j)?.user : null;
         if (u) session.userDevicesCache?.del(u);
       }
-
-      const myId = sock.authState?.creds?.me?.id || '';
-      const myLid = sock.authState?.creds?.me?.lid || '';
-      const isParticipantMeLid = Boolean(myLid && participantJid.includes('@lid') && areJidsSameUser(participantJid, myLid));
-      const isFromLid = fromJid.includes('@lid') || participantJid.includes('@lid');
-
-      // Baileys 6.7.24 drops/corrupts retries when a personal retry arrives with @lid for one of our own devices
-      // or with a mixed @lid participant + PN recipient: relayMessage checks `user === meUser` (PN) and rewrites `@lid` -> `@s.whatsapp.net`.
-      const targetRemoteJid = recipientJid || (!isParticipantMeLid ? fromJid : '');
-      const isBaileysLidBugCase = Boolean(
-        isParticipantMeLid ||
-        (isFromLid && recipientJid && !recipientJid.includes('@lid')) ||
-        (isFromLid && !myLid)
-      );
-      if (isBaileysLidBugCase && targetRemoteJid && !isJidGroup(targetRemoteJid) && msgId) {
-        const cachedMsg = await getMessage({ id: msgId, remoteJid: targetRemoteJid, fromMe: true }).catch(() => null);
-        if (cachedMsg) {
-          const healKey = `lid:${msgId}:${participantJid}`;
-          if (!personalRetryHealTracker.has(healKey)) {
-            personalRetryHealTracker.set(healKey, Date.now());
-            setTimeout(() => personalRetryHealTracker.delete(healKey), 60_000);
-            setTimeout(async () => {
-              try {
-                const normalizedTarget = targetRemoteJid.includes('@s.whatsapp.net')
-                  ? jidNormalizedUser(targetRemoteJid)
-                  : targetRemoteJid;
-                const isPollRetry = Boolean(
-                  cachedMsg.pollCreationMessage ||
-                  cachedMsg.pollCreationMessageV2 ||
-                  cachedMsg.pollCreationMessageV3
-                );
-                await sock.relayMessage(normalizedTarget, cachedMsg, {
-                  messageId: msgId,
-                  useUserDevicesCache: false,
-                  ...(isPollRetry ? { additionalNodes: [{ tag: 'meta', attrs: { polltype: 'creation' } }] } : {})
-                });
-                console.log(`[WA] [${sessionId}] ✓ Re-relayed @lid retry fallback for id=${msgId} -> ${normalizedTarget}`);
-              } catch (lidErr) {
-                console.warn(`[WA] [${sessionId}] @lid retry fallback note for ${msgId}:`, lidErr.message);
-              }
-            }, 350);
-          }
-        }
-      }
-
-      // If retry #2+ still happens for a personal peer/device, purge its stale Signal session(s)
-      // after Baileys' current transaction settles (clears BOTH makeCacheableSignalKeyStore RAM cache AND MongoDB)
-      if (retryCount >= 2) {
-        const decodedP = jidDecode(participantJid);
-        if (decodedP?.user) {
-          const healSessionKey = `sess:${decodedP.user}:${decodedP.device ?? 0}`;
-          const lastHealedAt = personalRetryHealTracker.get(healSessionKey) || 0;
-          if (Date.now() - lastHealedAt > 15_000) {
-            personalRetryHealTracker.set(healSessionKey, Date.now());
-            setTimeout(async () => {
-              try {
-                const userPrefixes = [decodedP.user];
-                const decodedTarget = targetRemoteJid ? jidDecode(targetRemoteJid) : null;
-                if (decodedTarget?.user && !userPrefixes.includes(decodedTarget.user)) {
-                  userPrefixes.push(decodedTarget.user);
-                }
-                if (isParticipantMeLid && myId) {
-                  const myUser = jidDecode(myId)?.user;
-                  if (myUser && !userPrefixes.includes(myUser)) userPrefixes.push(myUser);
-                }
-                const regexPattern = `^session:(${userPrefixes.map(u => u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.`;
-                const staleDocs = await db.AuthSession.find({
-                  sessionId: activeAuthNs,
-                  key: { $regex: regexPattern }
-                }).select('key').lean();
-
-                const sessionClearMap = {
-                  [`${decodedP.user}.${decodedP.device || 0}`]: null
-                };
-                for (const d of staleDocs || []) {
-                  if (d?.key?.startsWith('session:')) {
-                    sessionClearMap[d.key.slice('session:'.length)] = null;
-                  }
-                }
-                await sock.authState?.keys?.set?.({ session: sessionClearMap });
-                console.warn(`[WA] [${sessionId}] 🧹 Purged ${Object.keys(sessionClearMap).length} stale personal Signal session(s) for ${userPrefixes.join(', ')} after retry #${retryCount}`);
-              } catch (healErr) {
-                console.warn(`[WA] [${sessionId}] Stale session purge note:`, healErr.message);
-              }
-            }, 600);
-          }
-        }
-      }
     } catch (cbErr) {
-      console.warn(`[WA] [${sessionId}] CB:receipt handler note:`, cbErr.message);
+      console.warn(`[WA] [${sessionId}] CB:receipt diagnostic note:`, cbErr.message);
     }
   });
 
-  sock.ev.on('message-receipt.update', (receipts) => {
+  sock.ev.on('message-receipt.update', async (receipts) => {
     for (const { key, receipt } of receipts) {
       if (!key?.id) continue;
       const receiptStatus = receipt?.readTimestamp ? 'read' : receipt?.receiptTimestamp ? 'delivered' : null;
       if (receiptStatus && messageStatusListener) {
-        const currentPhone = session.connectedProfile.phone || getPhoneFromSession(sessionId);
+        const currentPhone = session.connectedProfile.phone || await getPhoneFromSession(sessionId);
         if (currentPhone) {
           Promise.resolve(messageStatusListener(currentPhone, key.id, receiptStatus))
             .catch((err) => console.error(`[WA] [${sessionId}] Group receipt persistence error:`, err.message));
@@ -1371,12 +1292,12 @@ async function _performInitWhatsApp(sessionId) {
 
       // If restartRequired (515), WhatsApp requests immediate stream restart
       if (code === restartRequired || code === 515) {
-        console.log(`[WA] [${sessionId}] Restart required (code 515) — reconnecting immediately.`);
+        console.log(`[WA] [${sessionId}] Restart required (code 515) — reconnecting shortly after creds flush.`);
         session.status = 'connecting';
         if (session.reconnectTimer) clearTimeout(session.reconnectTimer);
         session.reconnectTimer = setTimeout(() => {
           initWhatsApp(sessionId).catch(err => console.error(`[WA] [${sessionId}] Restart error:`, err.message));
-        }, 300);
+        }, 800);
         return;
       }
 
@@ -1418,16 +1339,13 @@ async function _performInitWhatsApp(sessionId) {
     if (!ENABLE_PERSONAL_CONTACT_SYNC) {
       contactsList = contactsList.filter(c => {
         const jid = c?.id || c?.jid;
-        return !jid || !jid.endsWith('@s.whatsapp.net');
+        return !jid || (!isPnUser(jid) && !jid.endsWith('@s.whatsapp.net'));
       });
     }
-    console.log(`[WA] [${sessionId}] contacts.update event: ${contactsList.length} contacts`);
-    for (const c of contactsList) {
-      if (!c) continue;
-      const rawName = c.name || c.notify || c.pushName || c.verifiedName || '';
-      console.log(`[DEBUG Sync] Raw name from WhatsApp: ${rawName} for JID: ${c.id || c.jid}`);
+    if (contactsList.length > 0) {
+      console.log(`[WA] [${sessionId}] contacts.update event: ${contactsList.length} contacts`);
+      cacheContacts(session, contactsList);
     }
-    cacheContacts(session, contactsList);
   });
 
   sock.ev.on('contacts.upsert', (contacts) => {
@@ -1435,16 +1353,13 @@ async function _performInitWhatsApp(sessionId) {
     if (!ENABLE_PERSONAL_CONTACT_SYNC) {
       contactsList = contactsList.filter(c => {
         const jid = c?.id || c?.jid;
-        return !jid || !jid.endsWith('@s.whatsapp.net');
+        return !jid || (!isPnUser(jid) && !jid.endsWith('@s.whatsapp.net'));
       });
     }
-    console.log(`[WA] [${sessionId}] contacts.upsert event: ${contactsList.length} contacts`);
-    for (const c of contactsList) {
-      if (!c) continue;
-      const rawName = c.name || c.notify || c.pushName || c.verifiedName || '';
-      console.log(`[DEBUG Sync] Raw name from WhatsApp: ${rawName} for JID: ${c.id || c.jid}`);
+    if (contactsList.length > 0) {
+      console.log(`[WA] [${sessionId}] contacts.upsert event: ${contactsList.length} contacts`);
+      cacheContacts(session, contactsList);
     }
-    cacheContacts(session, contactsList);
   });
 
   sock.ev.on('contacts.set', (payload) => {
@@ -1452,16 +1367,13 @@ async function _performInitWhatsApp(sessionId) {
     if (!ENABLE_PERSONAL_CONTACT_SYNC) {
       contactsList = contactsList.filter(c => {
         const jid = c?.id || c?.jid;
-        return !jid || !jid.endsWith('@s.whatsapp.net');
+        return !jid || (!isPnUser(jid) && !jid.endsWith('@s.whatsapp.net'));
       });
     }
-    console.log(`[WA] [${sessionId}] contacts.set event: ${contactsList.length} contacts`);
-    for (const c of contactsList) {
-      if (!c) continue;
-      const rawName = c.name || c.notify || c.pushName || c.verifiedName || '';
-      console.log(`[DEBUG Sync] Raw name from WhatsApp: ${rawName} for JID: ${c.id || c.jid}`);
+    if (contactsList.length > 0) {
+      console.log(`[WA] [${sessionId}] contacts.set event: ${contactsList.length} contacts`);
+      cacheContacts(session, contactsList);
     }
-    cacheContacts(session, contactsList);
   });
 
   sock.ev.on('chats.upsert', (chats) => {
@@ -1575,7 +1487,7 @@ async function bootstrapSessions() {
         if (!doc.value) continue;
         const creds = JSON.parse(doc.value, BufferJSON.reviver);
         // Only bootstrap sessions that were actually paired/registered
-        if (creds && (creds.me?.id || creds.registered)) {
+        if (isRegisteredCreds(creds)) {
           const originalSessionId = doc.sessionId.substring(expectedPrefix.length);
           
           // Only pre-warm if this session is priority or if no priority sessions exist
@@ -1623,14 +1535,17 @@ async function requestPairingCode(sessionId, phoneNumber) {
 
   let session = sessions.get(sessionId);
   if (session) {
+    session.isPendingPairingScan = true;
     if (session.sock) {
       try {
+        session.isExplicitClosing = true;
         session.sock.ev.removeAllListeners();
         session.sock.end();
       } catch (e) {
         console.error(`[WA] [${sessionId}] Error ending old socket:`, e.message);
       }
       session.sock = null;
+      session.isExplicitClosing = false;
     }
     if (session.reconnectTimer) {
       clearTimeout(session.reconnectTimer);
@@ -1647,8 +1562,8 @@ async function requestPairingCode(sessionId, phoneNumber) {
 
   await initWhatsApp(sessionId);
 
-  // Wait dynamically until Baileys socket finishes handshake and reaches QR/open WS state (up to 15s)
-  for (let w = 0; w < 60; w++) {
+  // Wait dynamically until Baileys socket finishes handshake and reaches QR/open WS state (up to 20s)
+  for (let w = 0; w < 80; w++) {
     session = sessions.get(sessionId);
     if (session?.status === 'connected') throw new Error('Already connected to WhatsApp.');
     if (session?.sock?.ws?.isOpen && (session.qrBase64 || session.status === 'qr_ready')) {
@@ -1658,8 +1573,9 @@ async function requestPairingCode(sessionId, phoneNumber) {
   }
 
   session = sessions.get(sessionId);
-  if (!session?.sock) {
-    throw new Error('WhatsApp socket failed to initialize. Please try again in a moment.');
+  if (!session?.sock || !session.sock.ws?.isOpen) {
+    if (session) session.isPendingPairingScan = false;
+    throw new Error('WhatsApp socket is not ready yet. Please try again in a moment.');
   }
   if (session.status === 'connected') throw new Error('Already connected to WhatsApp.');
 
@@ -1671,6 +1587,7 @@ async function requestPairingCode(sessionId, phoneNumber) {
     console.log(`[WA] [${sessionId}] Pairing code for ${cleaned}: ${code}`);
     return code;
   } catch (err) {
+    if (session) session.isPendingPairingScan = false;
     console.error(`[WA] [${sessionId}] Pairing code error:`, err.message);
     throw err;
   }

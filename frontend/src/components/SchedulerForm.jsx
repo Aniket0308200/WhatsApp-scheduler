@@ -338,6 +338,7 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
   const [scheduledAt, setScheduledAt] = useState(getDefaultTime);
   const [selectedTimeZone, setSelectedTimeZone] = useState(getUserTimeZone);
   const [timeConfirmed, setTimeConfirmed] = useState(true);  // Initialized to true for default 30s-ahead time
+  const [timeManuallyChanged, setTimeManuallyChanged] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
 
@@ -1025,6 +1026,7 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
     handleRemoveAllMedia();
     setScheduledAt(getDefaultTime());
     setTimeConfirmed(false);
+    setTimeManuallyChanged(false);
     setContactName(null);
     setContactExists(false);
     setRecipients([]);
@@ -1219,6 +1221,7 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
   // Update time and auto-confirm if valid future time (or current minute)
   const handleDateChange = (val) => {
     setScheduledAt(val);
+    setTimeManuallyChanged(true);
     const d = new Date(val ? val.replace(' ', 'T') : '');
     if (!isNaN(d.getTime()) && d.getTime() > Date.now() - 60000) {
       setTimeConfirmed(true);
@@ -1280,7 +1283,17 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
       return;
     }
 
-    const utcISO = zonedTimeToUtc(scheduledAt, selectedTimeZone).toISOString();
+    let effectiveScheduledDate = zonedTimeToUtc(scheduledAt, selectedTimeZone);
+    if (!editingMessageId && !timeManuallyChanged && effectiveScheduledDate.getTime() < Date.now() - 60000) {
+      // If user kept the untouched default "Send Now" timestamp while preparing attachments, refresh to current time
+      effectiveScheduledDate = addSeconds(new Date(), 10);
+      setScheduledAt(getDefaultTime());
+    } else if (effectiveScheduledDate.getTime() < Date.now() - 4 * 60 * 1000) {
+      toast.error('Selected date & time is in the past. Please pick a future date & time.');
+      return;
+    }
+
+    const utcISO = effectiveScheduledDate.toISOString();
     setLoading(true);
 
     try {
@@ -1340,6 +1353,7 @@ export default function SchedulerForm({ isConnected, isReconnecting = false, onS
       handleRemoveAllMedia();
       setScheduledAt(getDefaultTime());
       setTimeConfirmed(false);
+      setTimeManuallyChanged(false);
       setContactName(null);
       setContactExists(false);
       setRecipients([]);

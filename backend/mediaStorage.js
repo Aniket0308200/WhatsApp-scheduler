@@ -7,9 +7,66 @@ if (!fs.existsSync(MEDIA_DIR)) {
   fs.mkdirSync(MEDIA_DIR, { recursive: true });
 }
 
+function getGridFSBucket() {
+  try {
+    const mongoose = require('mongoose');
+    if (mongoose.connection && mongoose.connection.readyState === 1 && mongoose.connection.db) {
+      return new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'media_assets' });
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function saveBufferToGridFS(filename, buffer) {
+  const bucket = getGridFSBucket();
+  if (!bucket || !filename || !buffer || !buffer.length) return;
+  try {
+    await new Promise((resolve, reject) => {
+      const uploadStream = bucket.openUploadStream(filename);
+      uploadStream.on('finish', resolve);
+      uploadStream.on('error', reject);
+      uploadStream.end(buffer);
+    });
+  } catch (err) {
+    console.warn(`[MediaStorage] GridFS backup warning for ${filename}:`, err.message);
+  }
+}
+
+async function readBufferFromGridFS(filename) {
+  const bucket = getGridFSBucket();
+  if (!bucket || !filename) return null;
+  try {
+    const files = await bucket.find({ filename }).limit(1).toArray();
+    if (!files || files.length === 0) return null;
+    const chunks = [];
+    await new Promise((resolve, reject) => {
+      const downloadStream = bucket.openDownloadStreamByName(filename);
+      downloadStream.on('data', (chunk) => chunks.push(chunk));
+      downloadStream.on('end', resolve);
+      downloadStream.on('error', reject);
+    });
+    const buf = Buffer.concat(chunks);
+    return buf.length > 0 ? buf : null;
+  } catch (err) {
+    console.warn(`[MediaStorage] GridFS read warning for ${filename}:`, err.message);
+    return null;
+  }
+}
+
+async function deleteFromGridFS(filename) {
+  const bucket = getGridFSBucket();
+  if (!bucket || !filename) return;
+  try {
+    const files = await bucket.find({ filename }).toArray();
+    for (const f of files) {
+      await bucket.delete(f._id).catch(() => {});
+    }
+  } catch (_) {}
+}
+
 /**
- * Saves a base64 or Data URI payload to disk if it exceeds threshold (or all media).
- * Returns 'disk:<absoluteFilePath>' or original payload if small string.
+ * Saves a base64 or Data URI payload to disk AND backs up to MongoDB GridFS.
+ * Returns 'disk:<absoluteFilePath>' or original payload if already a reference.
  */
 async function saveMediaToDisk(payload, filename = null, mimeType = null) {
   if (!payload || typeof payload !== 'string') return payload;
@@ -58,12 +115,16 @@ async function saveMediaToDisk(payload, filename = null, mimeType = null) {
     }
 
     const uniqueId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    const baseName = `media_${uniqueId}.${ext}`;
     await fs.promises.mkdir(MEDIA_DIR, { recursive: true });
-    const filePath = path.join(MEDIA_DIR, `media_${uniqueId}.${ext}`);
+    const filePath = path.join(MEDIA_DIR, baseName);
     await fs.promises.writeFile(filePath, buffer);
     if (!fs.existsSync(filePath)) {
       throw new Error(`Failed to persist media file to disk: ${filePath}`);
     }
+
+    // Store backup copy in MongoDB GridFS so media never vanishes across restarts/directories
+    await saveBufferToGridFS(baseName, buffer);
 
     return `disk:${filePath}`;
   } catch (err) {
@@ -74,8 +135,7 @@ async function saveMediaToDisk(payload, filename = null, mimeType = null) {
 
 /**
  * Reads a media payload into a Buffer.
- * Supports 'disk:<filePath>', 'data:<mime>;base64,<data>', raw base64, or Buffer.
- * Allows an optional fallbackPayload if the primary path cannot be read.
+ * Supports 'disk:<filePath>' (with automatic GridFS recovery), 'data:<mime>;base64,<data>', raw base64, or Buffer.
  */
 async function readMediaBuffer(storedPayload, fallbackPayload = null) {
   if (!storedPayload && fallbackPayload) {
@@ -93,7 +153,19 @@ async function readMediaBuffer(storedPayload, fallbackPayload = null) {
       if (fs.existsSync(filePath)) {
         return await fs.promises.readFile(filePath);
       }
-      // If primary disk path is not found, attempt fallback before failing
+
+      // Recover automatically from MongoDB GridFS if disk file was missing
+      const baseName = path.basename(filePath);
+      const gridBuf = await readBufferFromGridFS(baseName);
+      if (gridBuf) {
+        try {
+          await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+          await fs.promises.writeFile(filePath, gridBuf);
+        } catch (_) {}
+        return gridBuf;
+      }
+
+      // If primary disk path + GridFS are not found, attempt fallback before failing
       if (fallbackPayload && fallbackPayload !== storedPayload) {
         console.warn(`[MediaStorage] Primary disk file not found (${filePath}), attempting fallback payload...`);
         try {
@@ -184,6 +256,7 @@ async function removeMediaFile(storedPayload, excludeMessageIds = null) {
       if (fs.existsSync(filePath)) {
         await fs.promises.unlink(filePath);
       }
+      await deleteFromGridFS(path.basename(filePath));
     } catch (_) {}
   }
 }
