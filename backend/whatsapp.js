@@ -34,7 +34,7 @@ const fs = require('fs');
 const db = require('./db');
 const { Contact } = db;
 const { formatStickerBuffer, formatGifBuffer, formatAudioBuffer } = require('./mediaHelper');
-const { readMediaBuffer } = require('./mediaStorage');
+const { readMediaBuffer, fetchRemoteMedia } = require('./mediaStorage');
 
 const SESSIONS_ROOT = path.join(__dirname, '..', 'data', 'session');
 if (!fs.existsSync(SESSIONS_ROOT)) {
@@ -1676,10 +1676,9 @@ async function sendMessage(sessionId, phone, text, mediaType = null, mediaData =
         else if (lowerPath.endsWith('.webm')) detectedMime = 'audio/webm';
         else if (lowerPath.endsWith('.pdf')) detectedMime = 'application/pdf';
       } else if (typeof targetPayload === 'string' && (targetPayload.startsWith('http://') || targetPayload.startsWith('https://'))) {
-        const axios = require('axios');
-        const res = await axios.get(targetPayload, { responseType: 'arraybuffer', timeout: 30000 });
-        buffer = Buffer.from(res.data);
-        detectedMime = res.headers['content-type'] || null;
+        const fetched = await fetchRemoteMedia(targetPayload, 30000);
+        buffer = fetched.buffer;
+        detectedMime = fetched.contentType;
       } else if (typeof targetPayload === 'string' && targetPayload.startsWith('data:')) {
         const commaIdx = targetPayload.indexOf(',');
         if (commaIdx !== -1) {

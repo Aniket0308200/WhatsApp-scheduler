@@ -715,23 +715,15 @@ app.get('/api/media/proxy', async (req, res) => {
       return res.status(403).send('Forbidden host');
     }
 
-    const axios = require('axios');
-    const response = await axios({
-      method: 'GET',
-      url: targetUrl,
-      responseType: 'stream',
-      timeout: 15000,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-      }
-    });
+    const { fetchRemoteMedia } = require('./mediaStorage');
+    const { buffer, contentType } = await fetchRemoteMedia(targetUrl, 15000);
 
     res.set({
-      'Content-Type': response.headers['content-type'] || 'image/gif',
+      'Content-Type': contentType || 'image/gif',
       'Cache-Control': 'public, max-age=86400, s-maxage=86400',
       'Access-Control-Allow-Origin': '*'
     });
-    return response.data.pipe(res);
+    return res.send(buffer);
   } catch (err) {
     console.error('[MediaProxy Error]', err.message);
     return res.status(502).send('Failed to fetch remote media');

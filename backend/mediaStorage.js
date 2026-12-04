@@ -202,9 +202,8 @@ async function readMediaBuffer(storedPayload, fallbackPayload = null) {
     }
 
     if (storedPayload.startsWith('http://') || storedPayload.startsWith('https://')) {
-      const axios = require('axios');
-      const res = await axios.get(storedPayload, { responseType: 'arraybuffer', timeout: 30000 });
-      return Buffer.from(res.data);
+      const { buffer } = await fetchRemoteMedia(storedPayload, 30000);
+      return buffer;
     }
 
     if (storedPayload.startsWith('data:')) {
@@ -219,6 +218,25 @@ async function readMediaBuffer(storedPayload, fallbackPayload = null) {
   }
 
   return null;
+}
+
+/**
+ * Fetches a remote HTTP(S) media URL into a Buffer using native Node fetch (no axios dependency).
+ */
+async function fetchRemoteMedia(url, timeoutMs = 30000) {
+  const response = await fetch(url, {
+    method: 'GET',
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+    }
+  });
+  if (!response.ok) {
+    throw new Error(`Remote media fetch failed with status ${response.status}`);
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const contentType = response.headers.get('content-type') || null;
+  return { buffer, contentType };
 }
 
 /**
@@ -265,6 +283,7 @@ module.exports = {
   saveMediaToDisk,
   readMediaBuffer,
   removeMediaFile,
+  fetchRemoteMedia,
   MEDIA_DIR
 };
 
