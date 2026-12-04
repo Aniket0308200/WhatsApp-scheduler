@@ -26,6 +26,12 @@ const FEATURED_BADGES = [
     src: 'https://launchbuff.com/badge-featured-light.svg',
     alt: 'Featured on LaunchBuff',
   },
+  {
+    id: 'indiehackers',
+    href: 'https://www.indiehackers.com/product/wa-scheduler',
+    alt: 'WA Scheduler on Indie Hackers',
+    type: 'indiehackers',
+  },
 ];
 
 // Repeat badges inside one marquee half-track so the slider stays full & seamless at any badge count.
@@ -268,13 +274,27 @@ export default function LandingPage({ onGetStarted, isConnected, waStatus, profi
                       title={badge.alt}
                       className="inline-flex items-center justify-center bg-white px-3.5 py-2 rounded-xl border border-slate-200/90 shadow-xs hover:shadow-md hover:border-wa-teal/50 hover:scale-[1.03] transition-all duration-200 shrink-0"
                     >
-                      <img
-                        src={badge.src}
-                        alt={badge.alt}
-                        loading="lazy"
-                        style={{ height: '44px', width: 'auto' }}
-                        className="block object-contain"
-                      />
+                      {badge.type === 'indiehackers' ? (
+                        <div style={{ height: '44px' }} className="inline-flex items-center gap-2.5 px-1.5 text-slate-900">
+                          <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#0E2439] shrink-0">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className="w-5 h-5 fill-white" aria-hidden="true">
+                              <path d="M4 6h3v12H4zm6 0h3v4.5h4V6h3v12h-3v-4.5h-4V18h-3z" />
+                            </svg>
+                          </span>
+                          <div className="flex flex-col leading-tight text-left">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Listed on</span>
+                            <span className="text-sm font-extrabold text-[#0E2439]">Indie Hackers</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <img
+                          src={badge.src}
+                          alt={badge.alt}
+                          loading="lazy"
+                          style={{ height: '44px', width: 'auto' }}
+                          className="block object-contain"
+                        />
+                      )}
                     </a>
                   ))}
                 </div>
