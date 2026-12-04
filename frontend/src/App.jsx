@@ -551,9 +551,26 @@ export default function App() {
               <Link to="/terms-of-service" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="hover:text-white dark:hover:text-wa-dtext transition-colors focus:outline-none">Terms of Service</Link>
             </div>
 
-            <div className="flex items-center gap-1.5 text-[11px] bg-white/10 dark:bg-wa-dsurf px-3 py-1.5 rounded-full border border-white/10 dark:border-wa-dbdr/50 shrink-0 whitespace-nowrap">
-              <span className="text-emerald-300">🔒</span>
-              <span className="text-slate-100 dark:text-wa-dtext">Local Encryption &amp; End-to-End Secure Delivery</span>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 shrink-0">
+              <a
+                href="https://launchbuff.com/products/wa-scheduler-0mmaj4"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Featured on LaunchBuff"
+                className="inline-flex items-center bg-white rounded-lg px-1.5 py-0.5 shadow-xs hover:scale-[1.03] transition-transform"
+              >
+                <img
+                  src="https://launchbuff.com/badge-featured-light.svg"
+                  alt="Featured on LaunchBuff"
+                  width="256"
+                  height="80"
+                  className="h-8 w-auto block"
+                />
+              </a>
+              <div className="flex items-center gap-1.5 text-[11px] bg-white/10 dark:bg-wa-dsurf px-3 py-1.5 rounded-full border border-white/10 dark:border-wa-dbdr/50 shrink-0 whitespace-nowrap">
+                <span className="text-emerald-300">🔒</span>
+                <span className="text-slate-100 dark:text-wa-dtext">Local Encryption &amp; End-to-End Secure Delivery</span>
+              </div>
             </div>
           </div>
         </footer>
