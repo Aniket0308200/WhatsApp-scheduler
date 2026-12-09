@@ -32,6 +32,12 @@ const FEATURED_BADGES = [
     alt: 'WA Scheduler on Indie Hackers',
     type: 'indiehackers',
   },
+  {
+    id: 'boostdomainrating',
+    href: 'https://boostdomainrating.com/item/www.wascheduler.site?utm_source=badge',
+    src: 'https://boostdomainrating.com/api/badge/www.wascheduler.site?style=small',
+    alt: 'WA Scheduler - Domain Rating',
+  },
 ];
 
 // Repeat badges inside one marquee half-track so the slider stays full & seamless at any badge count.
