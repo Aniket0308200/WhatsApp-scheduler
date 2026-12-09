@@ -37,7 +37,8 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   const [testingKey, setTestingKey] = useState(null);
   const [testEmailMap, setTestEmailMap] = useState({});
   const [logFilter, setLogFilter] = useState('all');
-  const [showZohoGuide, setShowZohoGuide] = useState(false);
+  const [showSmtpGuide, setShowSmtpGuide] = useState(false);
+  const [editingKey, setEditingKey] = useState(null);
 
   const loadData = useCallback(async () => {
     if (!token) return;
@@ -72,6 +73,15 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!editingKey) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setEditingKey(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingKey]);
 
   const updateDraft = (key, field, value) => {
     setDrafts(prev => ({
@@ -122,6 +132,7 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
       });
       toast.success(`Saved "${wf.name}"`);
       await loadData();
+      setEditingKey(null);
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Failed to save workflow.');
     } finally {
@@ -133,7 +144,7 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
     setVerifyingSmtp(true);
     try {
       const res = await adminVerifyEmailSmtp(token);
-      toast.success(res.message || 'Zoho SMTP connection verified!');
+      toast.success(res.message || 'SMTP connection verified!');
       if (res.smtp) setSmtp(res.smtp);
     } catch (err) {
       toast.error(err?.response?.data?.error || 'SMTP verification failed.');
@@ -186,10 +197,19 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   };
 
   const filteredLogs = logs.filter(l => logFilter === 'all' || l.status === logFilter);
+  const editingWorkflow = editingKey ? workflows.find(w => w.key === editingKey) : null;
+  const editingDraft = editingWorkflow
+    ? drafts[editingWorkflow.key] || {
+        enabled: editingWorkflow.enabled,
+        delayMinutes: editingWorkflow.delayMinutes,
+        subject: editingWorkflow.subject,
+        body: editingWorkflow.body
+      }
+    : null;
 
   return (
     <div className="space-y-6">
-      {/* ── Top Bar: Sender / Zoho SMTP Status + Queue Counts ───────────────── */}
+      {/* ── Top Bar: Sender SMTP Status + Queue Counts ──────────────────────── */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -204,12 +224,12 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
                 </span>
               ) : (
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                  ● Zoho SMTP Not Set in .env
+                  ● SMTP Not Set in .env
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-400">
-              Strictly triggers for <strong className="text-slate-200">new users going forward</strong> — existing users will never be emailed automatically. Runs separately from the WhatsApp message scheduler.
+              Strictly triggers for <strong className="text-slate-200">new users going forward</strong> — click any workflow card below to edit its email template, delay, or send a test mail.
             </p>
           </div>
 
@@ -228,31 +248,31 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
               disabled={verifyingSmtp || !smtp?.configured}
               className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 disabled:opacity-40 transition-all"
             >
-              {verifyingSmtp ? 'Testing…' : 'Verify Zoho SMTP'}
+              {verifyingSmtp ? 'Testing…' : 'Verify Email SMTP'}
             </button>
 
             <button
               type="button"
-              onClick={() => setShowZohoGuide(p => !p)}
+              onClick={() => setShowSmtpGuide(p => !p)}
               className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-800/60 transition-all"
             >
-              {showZohoGuide ? 'Hide Zoho Guide' : 'Zoho Setup Info'}
+              {showSmtpGuide ? 'Hide SMTP Info' : 'SMTP Setup Info'}
             </button>
           </div>
         </div>
 
-        {showZohoGuide && (
+        {showSmtpGuide && (
           <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-slate-300 space-y-2">
-            <div className="font-bold text-emerald-300">Zoho Mail `.env` Settings (VPS):</div>
+            <div className="font-bold text-emerald-300">Resend SMTP `.env` Settings (VPS):</div>
             <p className="text-slate-400">
-              Zoho Mail account me <strong>App-Specific Password</strong> banakar aur <strong>IMAP/SMTP Access ON</strong> karke VPS ke `.env` me ye add karein (`smtp.zoho.in` for India / `smtp.zoho.com` for Global):
+              Resend domain verify karne ke baad VPS ke `.env` me ye settings use hoti hain (replies Zoho inbox me aate hain):
             </p>
             <pre className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-emerald-200 overflow-x-auto font-mono leading-relaxed">
-{`EMAIL_SMTP_HOST=smtp.zoho.in
+{`EMAIL_SMTP_HOST=smtp.resend.com
 EMAIL_SMTP_PORT=465
 EMAIL_SMTP_SECURE=true
-EMAIL_SMTP_USER=support@wascheduler.site
-EMAIL_SMTP_PASS=YOUR_ZOHO_APP_PASSWORD
+EMAIL_SMTP_USER=resend
+EMAIL_SMTP_PASS=YOUR_RESEND_API_KEY
 EMAIL_FROM_NAME=WA Scheduler Support
 EMAIL_FROM_ADDRESS=support@wascheduler.site`}
             </pre>
@@ -260,175 +280,271 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
         )}
       </div>
 
-      {/* ── Workflow Cards ──────────────────────────────────────────────────── */}
+      {/* ── Compact Workflow Summary Cards (Click to Open Editor Modal) ─────── */}
       {loading && workflows.length === 0 ? (
         <div className="p-10 text-center text-sm text-slate-400 bg-slate-900/90 border border-slate-800 rounded-3xl">
           Loading email workflows…
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {workflows.map((wf) => {
-            const draft = drafts[wf.key] || {
-              enabled: wf.enabled,
-              delayMinutes: wf.delayMinutes,
-              subject: wf.subject,
-              body: wf.body
-            };
+            const draft = drafts[wf.key] || wf;
             const isSaving = savingKey === wf.key;
-            const isTesting = testingKey === wf.key;
             const isActive = Boolean(draft.enabled);
 
             return (
               <div
                 key={wf.key}
-                className={`bg-slate-900/90 border rounded-3xl p-5 shadow-xl flex flex-col justify-between gap-4 transition-colors ${
-                  isActive ? 'border-emerald-700/60' : 'border-slate-800'
+                role="button"
+                tabIndex={0}
+                onClick={() => setEditingKey(wf.key)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setEditingKey(wf.key);
+                  }
+                }}
+                className={`group text-left bg-slate-900/90 hover:bg-slate-900 border rounded-3xl p-5 shadow-xl cursor-pointer transition-all duration-200 flex flex-col justify-between gap-4 ${
+                  isActive
+                    ? 'border-emerald-700/60 hover:border-emerald-500/80'
+                    : 'border-slate-800 hover:border-slate-600'
                 }`}
               >
-                {/* Card Header + Active Switch */}
-                <div className="space-y-4">
-                  <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-sm sm:text-base font-black text-white">
-                          {wf.name}
-                        </h3>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            isActive
-                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                              : 'bg-slate-800 text-slate-400 border-slate-700'
-                          }`}
-                        >
-                          {isActive ? 'ACTIVE' : 'PAUSED'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-400">{wf.description}</p>
-                      <p className="text-[11px] text-slate-500">
-                        Only new users created after: <span className="text-slate-300 font-medium">{formatDateTimeIST(wf.activeSince)}</span>
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={isSaving}
-                      onClick={() => handleToggleWorkflow(wf)}
-                      className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                        isActive
-                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
-                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                      }`}
-                      title={isActive ? 'Click to pause workflow' : 'Click to activate workflow'}
-                    >
-                      {isActive ? '● Active (Pause)' : '○ Paused (Activate)'}
-                    </button>
-                  </div>
-
-                  {/* Delay Row */}
-                  <div className="flex items-center justify-between gap-3 bg-slate-950/70 border border-slate-800 rounded-xl px-3.5 py-2.5">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-200">
-                        Send Delay (Minutes)
-                      </label>
-                      <span className="text-[11px] text-slate-500">
-                        Wait time after trigger before sending mail (0 = instant)
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-base">
+                        {wf.triggerEvent === 'signup' ? '👋' : '📱'}
+                      </span>
+                      <h3 className="text-sm sm:text-base font-black text-white group-hover:text-emerald-300 transition-colors">
+                        {wf.name}
+                      </h3>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          isActive
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-slate-800 text-slate-400 border-slate-700'
+                        }`}
+                      >
+                        {isActive ? 'ACTIVE' : 'PAUSED'}
                       </span>
                     </div>
-                    <input
-                      type="number"
-                      min={0}
-                      max={10080}
-                      value={draft.delayMinutes}
-                      onChange={e => updateDraft(wf.key, 'delayMinutes', e.target.value)}
-                      className="w-24 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs font-bold text-white text-center outline-none"
-                    />
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      {wf.description}
+                    </p>
                   </div>
 
-                  {/* Separate Subject Input */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-slate-200">
-                      Email Subject
-                    </label>
-                    <input
-                      type="text"
-                      value={draft.subject}
-                      onChange={e => updateDraft(wf.key, 'subject', e.target.value)}
-                      placeholder="Enter email subject..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition-all"
-                    />
-                  </div>
-
-                  {/* Separate Body Textarea + Variables */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <label className="text-xs font-bold text-slate-200">
-                        Email Body
-                      </label>
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <span className="text-slate-500">Insert:</span>
-                        <button
-                          type="button"
-                          onClick={() => updateDraft(wf.key, 'body', `${draft.body || ''}{{name}}`)}
-                          className="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-emerald-300 font-mono border border-slate-700"
-                        >
-                          {'{{name}}'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateDraft(wf.key, 'body', `${draft.body || ''}{{email}}`)}
-                          className="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-emerald-300 font-mono border border-slate-700"
-                        >
-                          {'{{email}}'}
-                        </button>
-                      </div>
-                    </div>
-                    <textarea
-                      rows={7}
-                      value={draft.body}
-                      onChange={e => updateDraft(wf.key, 'body', e.target.value)}
-                      placeholder="Write your email message here..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs sm:text-sm text-slate-100 placeholder-slate-500 outline-none transition-all resize-y leading-relaxed"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleWorkflow(wf);
+                    }}
+                    className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                      isActive
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                    }`}
+                    title={isActive ? 'Click to pause workflow' : 'Click to activate workflow'}
+                  >
+                    {isActive ? '● Active' : '○ Paused'}
+                  </button>
                 </div>
 
-                {/* Footer Actions: Save + Test Email */}
-                <div className="pt-3 border-t border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-500">
-                      Updated: {formatDateTimeIST(wf.updatedAt)}
+                <div className="pt-3 border-t border-slate-800/90 flex items-center justify-between gap-3 flex-wrap text-[11px]">
+                  <div className="flex items-center gap-2 flex-wrap text-slate-400">
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 font-semibold text-slate-200">
+                      ⏱ {draft.delayMinutes ?? 1} min delay
                     </span>
-                    <button
-                      type="button"
-                      disabled={isSaving}
-                      onClick={() => handleSaveWorkflow(wf)}
-                      className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 transition-all"
-                    >
-                      {isSaving ? 'Saving…' : 'Save Template'}
-                    </button>
+                    <span>
+                      Since {formatDateTimeIST(wf.activeSince)}
+                    </span>
                   </div>
 
-                  <div className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl p-2">
-                    <input
-                      type="email"
-                      value={testEmailMap[wf.key] ?? adminEmail}
-                      onChange={e => setTestEmailMap(prev => ({ ...prev, [wf.key]: e.target.value }))}
-                      placeholder="Test recipient email..."
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs text-white outline-none"
-                    />
-                    <button
-                      type="button"
-                      disabled={isTesting}
-                      onClick={() => handleSendTest(wf)}
-                      className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50 transition-all"
-                    >
-                      {isTesting ? 'Sending…' : 'Send Test Mail'}
-                    </button>
-                  </div>
+                  <span className="text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
+                    Edit Mail &amp; Test →
+                  </span>
                 </div>
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* ── Expanded Workflow Editor Modal ──────────────────────────────────── */}
+      {editingWorkflow && editingDraft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in"
+          onClick={() => setEditingKey(null)}
+        >
+          <div
+            className="max-w-2xl w-full bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="p-4 sm:p-5 bg-slate-950/90 border-b border-slate-800 flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-lg">
+                    {editingWorkflow.triggerEvent === 'signup' ? '👋' : '📱'}
+                  </span>
+                  <h3 className="text-base sm:text-lg font-black text-white">
+                    {editingWorkflow.name}
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      editingDraft.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    {editingDraft.enabled ? 'ACTIVE' : 'PAUSED'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  {editingWorkflow.description}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={savingKey === editingWorkflow.key}
+                  onClick={() => handleToggleWorkflow(editingWorkflow)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                    editingDraft.enabled
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  {editingDraft.enabled ? '● Active (Pause)' : '○ Paused (Activate)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingKey(null)}
+                  className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center text-sm font-bold"
+                  title="Close"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
+              {/* Delay Setting */}
+              <div className="flex items-center justify-between gap-3 bg-slate-950/70 border border-slate-800 rounded-2xl px-4 py-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-200">
+                    Send Delay (Minutes)
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    Trigger ke kitne minute baad mail bhejna hai (0 = turant)
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  max={10080}
+                  value={editingDraft.delayMinutes}
+                  onChange={e => updateDraft(editingWorkflow.key, 'delayMinutes', e.target.value)}
+                  className="w-24 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs font-bold text-white text-center outline-none"
+                />
+              </div>
+
+              {/* Separate Subject Field */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-200">
+                  Email Subject
+                </label>
+                <input
+                  type="text"
+                  value={editingDraft.subject}
+                  onChange={e => updateDraft(editingWorkflow.key, 'subject', e.target.value)}
+                  placeholder="Enter email subject..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition-all"
+                />
+              </div>
+
+              {/* Separate Body Field */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="text-xs font-bold text-slate-200">
+                    Email Body
+                  </label>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="text-slate-500">Insert variable:</span>
+                    <button
+                      type="button"
+                      onClick={() => updateDraft(editingWorkflow.key, 'body', `${editingDraft.body || ''}{{name}}`)}
+                      className="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-emerald-300 font-mono border border-slate-700"
+                    >
+                      {'{{name}}'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateDraft(editingWorkflow.key, 'body', `${editingDraft.body || ''}{{email}}`)}
+                      className="px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-emerald-300 font-mono border border-slate-700"
+                    >
+                      {'{{email}}'}
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  rows={10}
+                  value={editingDraft.body}
+                  onChange={e => updateDraft(editingWorkflow.key, 'body', e.target.value)}
+                  placeholder="Write your email message here..."
+                  className="w-full px-3.5 py-3 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs sm:text-sm text-slate-100 placeholder-slate-500 outline-none transition-all resize-y leading-relaxed"
+                />
+              </div>
+
+              {/* Quick Send Test Email */}
+              <div className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-2xl p-2.5">
+                <input
+                  type="email"
+                  value={testEmailMap[editingWorkflow.key] ?? adminEmail}
+                  onChange={e => setTestEmailMap(prev => ({ ...prev, [editingWorkflow.key]: e.target.value }))}
+                  placeholder="Test recipient email..."
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs text-white outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={testingKey === editingWorkflow.key}
+                  onClick={() => handleSendTest(editingWorkflow)}
+                  className="shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50 transition-all"
+                >
+                  {testingKey === editingWorkflow.key ? 'Sending…' : 'Send Test Mail'}
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 sm:px-6 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-3 flex-wrap">
+              <span className="text-[11px] text-slate-500">
+                Active since: {formatDateTimeIST(editingWorkflow.activeSince)} • Last saved: {formatDateTimeIST(editingWorkflow.updatedAt)}
+              </span>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setEditingKey(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={savingKey === editingWorkflow.key}
+                  onClick={() => handleSaveWorkflow(editingWorkflow)}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 transition-all"
+                >
+                  {savingKey === editingWorkflow.key ? 'Saving…' : 'Save Template'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
