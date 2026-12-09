@@ -211,4 +211,23 @@ export const adminGetAnalytics = (token, params = {}) => {
   }).then(r => r.data);
 };
 
+// ─── Email Automation APIs ───────────────────────────────────────────────────
+export const adminGetEmailAutomation = (token) =>
+  api.get('/admin/email-automation', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
+export const adminUpdateEmailWorkflow = (token, key, data) =>
+  api.put(`/admin/email-automation/workflows/${key}`, data, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
+export const adminVerifyEmailSmtp = (token) =>
+  api.post('/admin/email-automation/verify-smtp', {}, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
+export const adminSendTestEmail = (token, data) =>
+  api.post('/admin/email-automation/test', data, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
+export const adminCancelEmailJob = (token, id) =>
+  api.post(`/admin/email-automation/jobs/${id}/cancel`, {}, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
+export const adminDeleteEmailJob = (token, id) =>
+  api.delete(`/admin/email-automation/jobs/${id}`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
 

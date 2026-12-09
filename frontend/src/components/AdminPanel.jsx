@@ -23,6 +23,7 @@ import {
   adminDeleteContactMessage
 } from '../api';
 import AdminAnalyticsTab from './AdminAnalyticsTab';
+import AdminEmailTab from './AdminEmailTab';
 
 const ADMIN_STORAGE_KEY = 'wa_admin_token';
 const ADMIN_USER_KEY = 'wa_admin_user';
@@ -972,7 +973,22 @@ export default function AdminPanel() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          {/* Auto Email Workflows Tab Shortcut */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('email_automation')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-all ${
+              activeTab === 'email_automation'
+                ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-500/20'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+            }`}
+            title="Manage Automated Welcome & Onboarding Emails"
+          >
+            <span>✉️</span>
+            <span>Auto Emails</span>
+          </button>
+
           {/* Auto Refresh Toggle */}
           <button
             type="button"
@@ -1159,6 +1175,17 @@ export default function AdminPanel() {
             }`}
           >
             📊 Analytics & Traffic
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('email_automation')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 ${
+              activeTab === 'email_automation'
+                ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            ✉️ Auto Emails
           </button>
         </div>
 
@@ -2156,6 +2183,13 @@ export default function AdminPanel() {
         {/* ─────────────────────────────────────────────────────────────────── */}
         {activeTab === 'analytics' && (
           <AdminAnalyticsTab token={token} />
+        )}
+
+        {/* ─────────────────────────────────────────────────────────────────── */}
+        {/* TAB 6: AUTO EMAIL WORKFLOWS (ZOHO SMTP)                            */}
+        {/* ─────────────────────────────────────────────────────────────────── */}
+        {activeTab === 'email_automation' && (
+          <AdminEmailTab token={token} adminEmail={adminUser?.email} />
         )}
       </main>
 

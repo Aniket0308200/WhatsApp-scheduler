@@ -22,6 +22,7 @@ const db       = require('./db');
 const whatsapp = require('./whatsapp');
 const { Contact } = db;
 const { startScheduler } = require('./scheduler');
+const emailAutomation = require('./emailAutomation');
 const { parseContactsFile } = require('./contacts-import');
 
 const app  = express();
@@ -191,6 +192,12 @@ app.post('/api/auth/signup', async (req, res) => {
 
     const user = await db.createAuthAccount({ name, email: cleanEmail, password });
     db.recordAnalyticsEvent('login').catch(() => {});
+    emailAutomation.enqueueEmailForTrigger('on_signup', {
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      accountCreatedAt: new Date()
+    }).catch(() => {});
     const token = db.encrypt(JSON.stringify({ id: user.id, email: user.email, timestamp: Date.now() }));
     return res.json({ success: true, user, token });
   } catch (err) {
@@ -290,8 +297,16 @@ app.get('/api/auth/google-login/callback', async (req, res) => {
     if (!account) {
       // Auto register account from verified Google profile
       const randomPassword = 'GoogleAuth_' + Math.random().toString(36).substring(2, 12) + '!9A';
-      await db.createAuthAccount({ name, email, password: randomPassword });
+      const created = await db.createAuthAccount({ name, email, password: randomPassword });
       account = await db.findAuthAccountByEmail(email);
+      if (created) {
+        emailAutomation.enqueueEmailForTrigger('on_signup', {
+          userId: created.id,
+          email: created.email,
+          name: created.name,
+          accountCreatedAt: account?.createdAt || new Date()
+        }).catch(() => {});
+      }
     }
 
     const user = { id: account._id.toString(), name: account.name, email: account.email };
@@ -1284,6 +1299,7 @@ async function bootstrap() {
   console.log('[Boot] Sockets configured for on-demand initialization (zero startup RAM spike).');
 
   startScheduler();
+  emailAutomation.startEmailAutomation();
 
   // Seed initial feedbacks
   const { seedFeedbackData } = require('./seedFeedback');

@@ -1233,12 +1233,21 @@ async function _performInitWhatsApp(sessionId) {
 
               if (isSamePhone) {
                 if (!account.linkedWhatsAppPhone || account.linkedWhatsAppPhone !== cleanPhone) {
+                  const wasFirstWhatsAppLink = !account.linkedWhatsAppPhone;
                   account.linkedWhatsAppPhone = cleanPhone;
                   account.linkedWhatsAppJid = session.connectedProfile.jid || `${cleanPhone}@s.whatsapp.net`;
                   account.linkedWhatsAppAt = new Date();
                   await account.save();
                   console.log(`[WA] [Account Link] Account ${accountId} locked to WhatsApp phone +${cleanPhone}`);
                   db.recordAnalyticsEvent('whatsappConnected', sessionId).catch(() => {});
+                  if (wasFirstWhatsAppLink) {
+                    require('./emailAutomation').enqueueEmailForTrigger('on_whatsapp_connect', {
+                      userId: account._id.toString(),
+                      email: account.email,
+                      name: account.name,
+                      accountCreatedAt: account.createdAt
+                    }).catch(() => {});
+                  }
                 }
               } else {
                 console.log(`[WA] [Account Link Update] Account ${accountId} re-linked to new WhatsApp phone +${cleanPhone} (previously +${existingPhone})`);

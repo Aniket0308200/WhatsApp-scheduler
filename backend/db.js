@@ -372,6 +372,43 @@ const DailyAnalyticsSchema = new mongoose.Schema({
 
 const DailyAnalytics = mongoose.model('DailyAnalytics', DailyAnalyticsSchema);
 
+// ─── Email Automation Workflows & Scheduled Jobs ─────────────────────────────
+const EmailWorkflowSchema = new mongoose.Schema({
+  key: { type: String, required: true, unique: true, trim: true },
+  name: { type: String, required: true, trim: true },
+  description: { type: String, default: '' },
+  triggerEvent: { type: String, enum: ['signup', 'whatsapp_connect'], required: true },
+  enabled: { type: Boolean, default: false },
+  delayMinutes: { type: Number, default: 1, min: 0, max: 10080 },
+  subject: { type: String, required: true, default: '' },
+  body: { type: String, required: true, default: '' },
+  activeSince: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+});
+
+const EmailWorkflow = mongoose.model('EmailWorkflow', EmailWorkflowSchema);
+
+const EmailJobSchema = new mongoose.Schema({
+  workflowKey: { type: String, required: true, index: true },
+  workflowName: { type: String, default: '' },
+  userId: { type: String, required: true, index: true },
+  recipientEmail: { type: String, required: true, lowercase: true, trim: true },
+  recipientName: { type: String, default: 'there', trim: true },
+  subject: { type: String, required: true },
+  body: { type: String, required: true },
+  status: { type: String, enum: ['pending', 'sending', 'sent', 'failed', 'cancelled'], default: 'pending', index: true },
+  scheduledFor: { type: Date, required: true, index: true },
+  sentAt: { type: Date, default: null },
+  messageId: { type: String, default: null },
+  error: { type: String, default: null },
+  createdAt: { type: Date, default: Date.now }
+});
+
+// Guarantees each user receives each automated workflow email at most once
+EmailJobSchema.index({ workflowKey: 1, userId: 1 }, { unique: true });
+
+const EmailJob = mongoose.model('EmailJob', EmailJobSchema);
+
 const VisitorLogSchema = new mongoose.Schema({
   date: { type: String, required: true, index: true }, // 'YYYY-MM-DD' in Kolkata timezone
   visitorId: { type: String, required: true, index: true },
@@ -1765,4 +1802,6 @@ module.exports = {
   recordAnalyticsEvent,
   getAnalyticsData,
   getKolkataDateString,
+  EmailWorkflow,
+  EmailJob,
 };

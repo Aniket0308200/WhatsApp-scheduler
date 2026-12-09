@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const emailAutomation = require('../emailAutomation');
 
 // ─── Super Admin Credentials ────────────────────────────────────────────────
 const ADMIN_NAME = 'Aniket Chouhan';
@@ -504,6 +505,193 @@ router.get('/analytics', requireAdminAuth, async (req, res) => {
       success: true,
       ...data
     });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Email Automation Workflows & Logs (Admin Control) ───────────────────────
+
+/**
+ * GET /api/admin/email-automation
+ * Returns SMTP connection status, configured workflows, summary counts, and recent job logs.
+ */
+router.get('/email-automation', requireAdminAuth, async (req, res) => {
+  try {
+    await emailAutomation.ensureDefaultWorkflows();
+
+    const [workflows, logs, pendingCount, sentCount, failedCount] = await Promise.all([
+      db.EmailWorkflow.find().sort({ triggerEvent: 1 }).lean(),
+      db.EmailJob.find().sort({ createdAt: -1 }).limit(50).lean(),
+      db.EmailJob.countDocuments({ status: { $in: ['pending', 'sending'] } }),
+      db.EmailJob.countDocuments({ status: 'sent' }),
+      db.EmailJob.countDocuments({ status: 'failed' })
+    ]);
+
+    return res.json({
+      success: true,
+      smtp: emailAutomation.getSafeSmtpStatus(),
+      workflows,
+      logs,
+      stats: {
+        pending: pendingCount,
+        sent: sentCount,
+        failed: failedCount
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * PUT /api/admin/email-automation/workflows/:key
+ * Updates workflow status (enabled/paused), delayMinutes, subject, and body.
+ */
+router.put('/email-automation/workflows/:key', requireAdminAuth, async (req, res) => {
+  try {
+    const { key } = req.params;
+    const { enabled, delayMinutes, subject, body } = req.body || {};
+
+    const wf = await db.EmailWorkflow.findOne({ key });
+    if (!wf) {
+      return res.status(404).json({ error: 'Email workflow not found.' });
+    }
+
+    const wasEnabled = Boolean(wf.enabled);
+
+    if (typeof enabled === 'boolean') {
+      wf.enabled = enabled;
+      // When switching ON from paused state, advance activeSince so existing users are never touched
+      if (!wasEnabled && enabled) {
+        wf.activeSince = new Date();
+      }
+    }
+
+    if (delayMinutes !== undefined && delayMinutes !== null && delayMinutes !== '') {
+      const parsedDelay = Number(delayMinutes);
+      if (Number.isNaN(parsedDelay) || parsedDelay < 0 || parsedDelay > 10080) {
+        return res.status(400).json({ error: 'Delay must be between 0 and 10080 minutes.' });
+      }
+      wf.delayMinutes = parsedDelay;
+    }
+
+    if (typeof subject === 'string') {
+      if (!subject.trim()) {
+        return res.status(400).json({ error: 'Email subject cannot be empty.' });
+      }
+      wf.subject = subject.trim();
+    }
+
+    if (typeof body === 'string') {
+      if (!body.trim()) {
+        return res.status(400).json({ error: 'Email body cannot be empty.' });
+      }
+      wf.body = body;
+    }
+
+    wf.updatedAt = new Date();
+    await wf.save();
+
+    return res.json({
+      success: true,
+      message: 'Workflow saved successfully.',
+      workflow: wf
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/email-automation/verify-smtp
+ * Tests Zoho / SMTP connection using current server .env credentials.
+ */
+router.post('/email-automation/verify-smtp', requireAdminAuth, async (req, res) => {
+  try {
+    const status = await emailAutomation.verifySmtpConnection();
+    return res.json({
+      success: true,
+      message: `SMTP connected successfully (${status.fromAddress} via ${status.host}:${status.port}).`,
+      smtp: status
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'SMTP verification failed.' });
+  }
+});
+
+/**
+ * POST /api/admin/email-automation/test
+ * Sends a one-off test email immediately to verify formatting and Zoho delivery.
+ */
+router.post('/email-automation/test', requireAdminAuth, async (req, res) => {
+  try {
+    const { toEmail, subject, body, sampleName } = req.body || {};
+    const targetEmail = String(toEmail || ADMIN_EMAIL).trim();
+
+    if (!targetEmail || !targetEmail.includes('@')) {
+      return res.status(400).json({ error: 'Please enter a valid recipient email address.' });
+    }
+    if (!String(subject || '').trim() || !String(body || '').trim()) {
+      return res.status(400).json({ error: 'Subject and body are required to send a test email.' });
+    }
+
+    const renderedSubject = emailAutomation.renderTemplate(subject.trim(), {
+      name: sampleName || 'Aniket',
+      email: targetEmail
+    });
+    const renderedBody = emailAutomation.renderTemplate(body, {
+      name: sampleName || 'Aniket',
+      email: targetEmail
+    });
+
+    const info = await emailAutomation.sendMailRaw({
+      to: targetEmail,
+      subject: `[TEST] ${renderedSubject}`,
+      body: renderedBody
+    });
+
+    return res.json({
+      success: true,
+      message: `Test email sent to ${targetEmail}!`,
+      messageId: info?.messageId || null
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to send test email.' });
+  }
+});
+
+/**
+ * POST /api/admin/email-automation/jobs/:id/cancel
+ * Cancels a pending scheduled email job before it is sent.
+ */
+router.post('/email-automation/jobs/:id/cancel', requireAdminAuth, async (req, res) => {
+  try {
+    const updated = await db.EmailJob.findOneAndUpdate(
+      { _id: req.params.id, status: 'pending' },
+      { $set: { status: 'cancelled', error: 'Cancelled by admin' } },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(404).json({ error: 'Pending email job not found.' });
+    }
+    return res.json({ success: true, job: updated });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * DELETE /api/admin/email-automation/jobs/:id
+ * Deletes an email job log record.
+ */
+router.delete('/email-automation/jobs/:id', requireAdminAuth, async (req, res) => {
+  try {
+    const deleted = await db.EmailJob.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Email log record not found.' });
+    }
+    return res.json({ success: true });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
