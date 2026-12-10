@@ -973,22 +973,7 @@ export default function AdminPanel() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 flex-wrap">
-          {/* Auto Email Workflows Tab Shortcut */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('email_automation')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-all ${
-              activeTab === 'email_automation'
-                ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-500/20'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-            }`}
-            title="Manage Automated Welcome & Onboarding Emails"
-          >
-            <span>✉️</span>
-            <span>Auto Emails</span>
-          </button>
-
+        <div className="flex items-center gap-3">
           {/* Auto Refresh Toggle */}
           <button
             type="button"
