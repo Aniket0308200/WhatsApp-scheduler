@@ -520,13 +520,28 @@ router.get('/email-automation', requireAdminAuth, async (req, res) => {
   try {
     await emailAutomation.ensureDefaultWorkflows();
 
-    const [workflows, logs, pendingCount, sentCount, failedCount] = await Promise.all([
-      db.EmailWorkflow.find().sort({ triggerEvent: 1 }).lean(),
+    const [rawWorkflows, logs, pendingCount, sentCount, failedCount] = await Promise.all([
+      db.EmailWorkflow.find().lean(),
       db.EmailJob.find().sort({ createdAt: -1 }).limit(50).lean(),
       db.EmailJob.countDocuments({ status: { $in: ['pending', 'sending'] } }),
       db.EmailJob.countDocuments({ status: 'sent' }),
       db.EmailJob.countDocuments({ status: 'failed' })
     ]);
+
+    const ORDER = [
+      'on_signup',
+      'on_whatsapp_connect',
+      'inactivity_reminder',
+      'plan_starter_monthly',
+      'plan_starter_yearly',
+      'plan_pro_monthly',
+      'plan_pro_yearly'
+    ];
+    const workflows = rawWorkflows.sort((a, b) => {
+      const ia = ORDER.indexOf(a.key);
+      const ib = ORDER.indexOf(b.key);
+      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    });
 
     return res.json({
       success: true,
@@ -551,7 +566,17 @@ router.get('/email-automation', requireAdminAuth, async (req, res) => {
 router.put('/email-automation/workflows/:key', requireAdminAuth, async (req, res) => {
   try {
     const { key } = req.params;
-    const { enabled, delayMinutes, subject, body } = req.body || {};
+    const {
+      enabled,
+      delayMinutes,
+      subject,
+      body,
+      scheduleDays,
+      scheduleHourIST,
+      inactivityDays,
+      cooldownDays,
+      targetAudience
+    } = req.body || {};
 
     const wf = await db.EmailWorkflow.findOne({ key });
     if (!wf) {
@@ -560,7 +585,7 @@ router.put('/email-automation/workflows/:key', requireAdminAuth, async (req, res
 
     const wasEnabled = Boolean(wf.enabled);
 
-    if (typeof enabled === 'boolean') {
+    if (typeof enabled === 'boolean' && !wf.isManual) {
       wf.enabled = enabled;
       // When switching ON from paused state, advance activeSince so existing users are never touched
       if (!wasEnabled && enabled) {
@@ -574,6 +599,44 @@ router.put('/email-automation/workflows/:key', requireAdminAuth, async (req, res
         return res.status(400).json({ error: 'Delay must be between 0 and 10080 minutes.' });
       }
       wf.delayMinutes = parsedDelay;
+    }
+
+    if (Array.isArray(scheduleDays)) {
+      const validDays = Array.from(
+        new Set(scheduleDays.map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))
+      ).sort((a, b) => a - b);
+      if (validDays.length === 0) {
+        return res.status(400).json({ error: 'Select at least 1 day of the week.' });
+      }
+      wf.scheduleDays = validDays;
+    }
+
+    if (scheduleHourIST !== undefined && scheduleHourIST !== null && scheduleHourIST !== '') {
+      const h = Number(scheduleHourIST);
+      if (Number.isNaN(h) || h < 0 || h > 23) {
+        return res.status(400).json({ error: 'IST hour must be between 0 and 23.' });
+      }
+      wf.scheduleHourIST = h;
+    }
+
+    if (inactivityDays !== undefined && inactivityDays !== null && inactivityDays !== '') {
+      const d = Number(inactivityDays);
+      if (Number.isNaN(d) || d < 1 || d > 90) {
+        return res.status(400).json({ error: 'Inactivity days must be between 1 and 90.' });
+      }
+      wf.inactivityDays = d;
+    }
+
+    if (cooldownDays !== undefined && cooldownDays !== null && cooldownDays !== '') {
+      const c = Number(cooldownDays);
+      if (Number.isNaN(c) || c < 1 || c > 60) {
+        return res.status(400).json({ error: 'Cooldown days must be between 1 and 60.' });
+      }
+      wf.cooldownDays = c;
+    }
+
+    if (targetAudience === 'connected_only' || targetAudience === 'all_inactive') {
+      wf.targetAudience = targetAudience;
     }
 
     if (typeof subject === 'string') {
@@ -600,6 +663,31 @@ router.put('/email-automation/workflows/:key', requireAdminAuth, async (req, res
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/email-automation/send-manual
+ * Sends a manual template email immediately (NO [TEST] prefix) and records it in logs.
+ */
+router.post('/email-automation/send-manual', requireAdminAuth, async (req, res) => {
+  try {
+    const { workflowKey, workflowName, toEmail, recipientName, subject, body } = req.body || {};
+    const result = await emailAutomation.sendManualTemplateEmail({
+      workflowKey,
+      workflowName,
+      toEmail,
+      recipientName,
+      subject,
+      body
+    });
+    return res.json({
+      success: true,
+      message: `Email sent to ${String(toEmail).trim()}!`,
+      ...result
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Failed to send manual email.' });
   }
 });
 

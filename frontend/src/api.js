@@ -224,6 +224,9 @@ export const adminVerifyEmailSmtp = (token) =>
 export const adminSendTestEmail = (token, data) =>
   api.post('/admin/email-automation/test', data, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
 
+export const adminSendManualEmail = (token, data) =>
+  api.post('/admin/email-automation/send-manual', data, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
+
 export const adminCancelEmailJob = (token, id) =>
   api.post(`/admin/email-automation/jobs/${id}/cancel`, {}, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.data);
 

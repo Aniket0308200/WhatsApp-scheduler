@@ -377,9 +377,21 @@ const EmailWorkflowSchema = new mongoose.Schema({
   key: { type: String, required: true, unique: true, trim: true },
   name: { type: String, required: true, trim: true },
   description: { type: String, default: '' },
-  triggerEvent: { type: String, enum: ['signup', 'whatsapp_connect'], required: true },
+  triggerEvent: {
+    type: String,
+    enum: ['signup', 'whatsapp_connect', 'inactivity_reminder', 'manual_template'],
+    required: true
+  },
+  isManual: { type: Boolean, default: false },
   enabled: { type: Boolean, default: false },
   delayMinutes: { type: Number, default: 1, min: 0, max: 10080 },
+  // Weekly reminder configuration (for inactivity_reminder)
+  scheduleDays: { type: [Number], default: [2, 5] }, // 0=Sun..6=Sat (Tue & Fri default)
+  scheduleHourIST: { type: Number, default: 11, min: 0, max: 23 },
+  inactivityDays: { type: Number, default: 5, min: 1, max: 90 },
+  cooldownDays: { type: Number, default: 3, min: 1, max: 60 },
+  targetAudience: { type: String, enum: ['connected_only', 'all_inactive'], default: 'connected_only' },
+  lastRunDateIST: { type: String, default: null },
   subject: { type: String, required: true, default: '' },
   body: { type: String, required: true, default: '' },
   activeSince: { type: Date, default: Date.now },
@@ -392,6 +404,7 @@ const EmailJobSchema = new mongoose.Schema({
   workflowKey: { type: String, required: true, index: true },
   workflowName: { type: String, default: '' },
   userId: { type: String, required: true, index: true },
+  dedupKey: { type: String }, // Present for automated dedup; omitted for manual sends
   recipientEmail: { type: String, required: true, lowercase: true, trim: true },
   recipientName: { type: String, default: 'there', trim: true },
   subject: { type: String, required: true },
@@ -404,8 +417,12 @@ const EmailJobSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 
-// Guarantees each user receives each automated workflow email at most once
-EmailJobSchema.index({ workflowKey: 1, userId: 1 }, { unique: true });
+// Enforces strict uniqueness whenever dedupKey is provided (signup/WA-connect once ever; reminder once per run date)
+EmailJobSchema.index(
+  { dedupKey: 1 },
+  { unique: true, partialFilterExpression: { dedupKey: { $type: 'string' } } }
+);
+EmailJobSchema.index({ workflowKey: 1, userId: 1, createdAt: -1 });
 
 const EmailJob = mongoose.model('EmailJob', EmailJobSchema);
 

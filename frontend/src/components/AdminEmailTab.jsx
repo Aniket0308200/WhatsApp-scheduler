@@ -5,9 +5,36 @@ import {
   adminUpdateEmailWorkflow,
   adminVerifyEmailSmtp,
   adminSendTestEmail,
+  adminSendManualEmail,
   adminCancelEmailJob,
   adminDeleteEmailJob
 } from '../api';
+
+const WEEKDAYS = [
+  { id: 0, short: 'Sun' },
+  { id: 1, short: 'Mon' },
+  { id: 2, short: 'Tue' },
+  { id: 3, short: 'Wed' },
+  { id: 4, short: 'Thu' },
+  { id: 5, short: 'Fri' },
+  { id: 6, short: 'Sat' }
+];
+
+function formatHourIST(h) {
+  const hr = Number(h ?? 11);
+  if (hr === 0) return '12:00 AM IST';
+  if (hr < 12) return `${hr}:00 AM IST`;
+  if (hr === 12) return '12:00 PM IST';
+  return `${hr - 12}:00 PM IST`;
+}
+
+function formatDaysSummary(days = [2, 5]) {
+  if (!Array.isArray(days) || days.length === 0) return 'No days set';
+  return days
+    .map(d => WEEKDAYS.find(w => w.id === d)?.short)
+    .filter(Boolean)
+    .join(', ');
+}
 
 function formatDateTimeIST(dt) {
   if (!dt) return '—';
@@ -35,7 +62,9 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   const [savingKey, setSavingKey] = useState(null);
   const [verifyingSmtp, setVerifyingSmtp] = useState(false);
   const [testingKey, setTestingKey] = useState(null);
+  const [sendingManualKey, setSendingManualKey] = useState(null);
   const [testEmailMap, setTestEmailMap] = useState({});
+  const [manualRecipientMap, setManualRecipientMap] = useState({});
   const [logFilter, setLogFilter] = useState('all');
   const [showSmtpGuide, setShowSmtpGuide] = useState(false);
   const [editingKey, setEditingKey] = useState(null);
@@ -51,12 +80,17 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
       setLogs(data.logs || []);
       setStats(data.stats || { pending: 0, sent: 0, failed: 0 });
 
-      setDrafts(prev => {
-        const next = { ...prev };
+      setDrafts(() => {
+        const next = {};
         for (const wf of list) {
           next[wf.key] = {
             enabled: Boolean(wf.enabled),
             delayMinutes: wf.delayMinutes ?? 1,
+            scheduleDays: Array.isArray(wf.scheduleDays) ? wf.scheduleDays : [2, 5],
+            scheduleHourIST: wf.scheduleHourIST ?? 11,
+            inactivityDays: wf.inactivityDays ?? 5,
+            cooldownDays: wf.cooldownDays ?? 3,
+            targetAudience: wf.targetAudience || 'connected_only',
             subject: wf.subject || '',
             body: wf.body || ''
           };
@@ -93,18 +127,47 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
     }));
   };
 
+  const toggleScheduleDay = (key, dayId) => {
+    setDrafts(prev => {
+      const curr = prev[key]?.scheduleDays || [2, 5];
+      const exists = curr.includes(dayId);
+      if (exists && curr.length <= 1) {
+        toast.error('Keep at least 1 day selected.');
+        return prev;
+      }
+      const nextDays = exists
+        ? curr.filter(d => d !== dayId)
+        : [...curr, dayId].sort((a, b) => a - b);
+      return {
+        ...prev,
+        [key]: {
+          ...(prev[key] || {}),
+          scheduleDays: nextDays
+        }
+      };
+    });
+  };
+
+  const buildUpdatePayload = (draft, overrideEnabled = null) => ({
+    enabled: overrideEnabled !== null ? overrideEnabled : Boolean(draft.enabled),
+    delayMinutes: Number(draft.delayMinutes ?? 0),
+    scheduleDays: draft.scheduleDays,
+    scheduleHourIST: Number(draft.scheduleHourIST ?? 11),
+    inactivityDays: Number(draft.inactivityDays ?? 5),
+    cooldownDays: Number(draft.cooldownDays ?? 3),
+    targetAudience: draft.targetAudience || 'connected_only',
+    subject: draft.subject,
+    body: draft.body
+  });
+
   const handleToggleWorkflow = async (wf) => {
+    if (wf.isManual) return;
     const draft = drafts[wf.key] || wf;
     const nextEnabled = !Boolean(draft.enabled);
     setSavingKey(wf.key);
     try {
-      const res = await adminUpdateEmailWorkflow(token, wf.key, {
-        enabled: nextEnabled,
-        delayMinutes: Number(draft.delayMinutes ?? 1),
-        subject: draft.subject,
-        body: draft.body
-      });
-      toast.success(nextEnabled ? `${wf.name} activated (New users only)` : `${wf.name} paused`);
+      const res = await adminUpdateEmailWorkflow(token, wf.key, buildUpdatePayload(draft, nextEnabled));
+      toast.success(nextEnabled ? `${wf.name} activated` : `${wf.name} paused`);
       if (res.workflow) {
         await loadData();
       }
@@ -124,17 +187,14 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
     }
     setSavingKey(wf.key);
     try {
-      await adminUpdateEmailWorkflow(token, wf.key, {
-        enabled: Boolean(draft.enabled),
-        delayMinutes: Number(draft.delayMinutes ?? 1),
-        subject: draft.subject,
-        body: draft.body
-      });
+      await adminUpdateEmailWorkflow(token, wf.key, buildUpdatePayload(draft));
       toast.success(`Saved "${wf.name}"`);
       await loadData();
-      setEditingKey(null);
+      if (!wf.isManual) {
+        setEditingKey(null);
+      }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to save workflow.');
+      toast.error(err?.response?.data?.error || 'Failed to save template.');
     } finally {
       setSavingKey(null);
     }
@@ -176,6 +236,45 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
     }
   };
 
+  const handleSendManual = async (wf) => {
+    const draft = drafts[wf.key] || wf;
+    const rec = manualRecipientMap[wf.key] || {};
+    const toEmail = String(rec.email || '').trim();
+    const recipientName = String(rec.name || '').trim();
+
+    if (!toEmail || !toEmail.includes('@')) {
+      toast.error('Please enter customer email address first.');
+      return;
+    }
+    if (!String(draft.subject || '').trim() || !String(draft.body || '').trim()) {
+      toast.error('Subject and Body both are required.');
+      return;
+    }
+
+    setSendingManualKey(wf.key);
+    try {
+      const res = await adminSendManualEmail(token, {
+        workflowKey: wf.key,
+        workflowName: wf.name,
+        toEmail,
+        recipientName,
+        subject: draft.subject,
+        body: draft.body
+      });
+      toast.success(res.message || `Email sent to ${toEmail}!`);
+      setManualRecipientMap(prev => ({
+        ...prev,
+        [wf.key]: { email: '', name: '' }
+      }));
+      await loadData();
+      setEditingKey(null);
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to send email.');
+    } finally {
+      setSendingManualKey(null);
+    }
+  };
+
   const handleCancelJob = async (id) => {
     try {
       await adminCancelEmailJob(token, id);
@@ -196,16 +295,21 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
     }
   };
 
+  const autoWorkflows = workflows.filter(w => !w.isManual);
+  const manualTemplates = workflows.filter(w => Boolean(w.isManual));
   const filteredLogs = logs.filter(l => logFilter === 'all' || l.status === logFilter);
+
   const editingWorkflow = editingKey ? workflows.find(w => w.key === editingKey) : null;
-  const editingDraft = editingWorkflow
-    ? drafts[editingWorkflow.key] || {
-        enabled: editingWorkflow.enabled,
-        delayMinutes: editingWorkflow.delayMinutes,
-        subject: editingWorkflow.subject,
-        body: editingWorkflow.body
-      }
-    : null;
+  const editingDraft = editingWorkflow ? drafts[editingWorkflow.key] || editingWorkflow : null;
+  const editingManualRec = editingWorkflow ? manualRecipientMap[editingWorkflow.key] || { email: '', name: '' } : { email: '', name: '' };
+
+  const getWorkflowIcon = (wf) => {
+    if (wf.triggerEvent === 'signup') return '👋';
+    if (wf.triggerEvent === 'whatsapp_connect') return '📱';
+    if (wf.triggerEvent === 'inactivity_reminder') return '⏰';
+    if (wf.key.includes('pro')) return '🚀';
+    return '🌱';
+  };
 
   return (
     <div className="space-y-6">
@@ -216,7 +320,7 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
             <div className="flex items-center gap-2.5 flex-wrap">
               <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
                 <span>✉️</span>
-                <span>Auto Email Workflows</span>
+                <span>Email Workflows &amp; Plan Templates</span>
               </h2>
               {smtp?.configured ? (
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -229,7 +333,7 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
               )}
             </div>
             <p className="text-xs text-slate-400">
-              Strictly triggers for <strong className="text-slate-200">new users going forward</strong> — click any workflow card below to edit its email template, delay, or send a test mail.
+              Click any card below to edit Subject/Body, adjust schedule, or send a mail manually.
             </p>
           </div>
 
@@ -264,9 +368,6 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
         {showSmtpGuide && (
           <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-slate-300 space-y-2">
             <div className="font-bold text-emerald-300">Resend SMTP `.env` Settings (VPS):</div>
-            <p className="text-slate-400">
-              Resend domain verify karne ke baad VPS ke `.env` me ye settings use hoti hain (replies Zoho inbox me aate hain):
-            </p>
             <pre className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-emerald-200 overflow-x-auto font-mono leading-relaxed">
 {`EMAIL_SMTP_HOST=smtp.resend.com
 EMAIL_SMTP_PORT=465
@@ -280,99 +381,162 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
         )}
       </div>
 
-      {/* ── Compact Workflow Summary Cards (Click to Open Editor Modal) ─────── */}
-      {loading && workflows.length === 0 ? (
-        <div className="p-10 text-center text-sm text-slate-400 bg-slate-900/90 border border-slate-800 rounded-3xl">
-          Loading email workflows…
+      {/* ── Section 1: Automated Workflows (Signup, WA Connect, Reminder) ──── */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div>
+            <h3 className="text-sm font-black text-white">⚡ Automated Email Workflows</h3>
+            <p className="text-[11px] text-slate-400">
+              Signup &amp; WhatsApp Connect trigger strictly for new users; Weekly Reminder runs on your chosen days.
+            </p>
+          </div>
         </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {workflows.map((wf) => {
-            const draft = drafts[wf.key] || wf;
-            const isSaving = savingKey === wf.key;
-            const isActive = Boolean(draft.enabled);
 
-            return (
-              <div
-                key={wf.key}
-                role="button"
-                tabIndex={0}
-                onClick={() => setEditingKey(wf.key)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setEditingKey(wf.key);
-                  }
-                }}
-                className={`group text-left bg-slate-900/90 hover:bg-slate-900 border rounded-3xl p-5 shadow-xl cursor-pointer transition-all duration-200 flex flex-col justify-between gap-4 ${
-                  isActive
-                    ? 'border-emerald-700/60 hover:border-emerald-500/80'
-                    : 'border-slate-800 hover:border-slate-600'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-base">
-                        {wf.triggerEvent === 'signup' ? '👋' : '📱'}
-                      </span>
-                      <h3 className="text-sm sm:text-base font-black text-white group-hover:text-emerald-300 transition-colors">
-                        {wf.name}
-                      </h3>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+        {loading && workflows.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-400 bg-slate-900/90 border border-slate-800 rounded-3xl">
+            Loading email workflows…
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {autoWorkflows.map((wf) => {
+              const draft = drafts[wf.key] || wf;
+              const isSaving = savingKey === wf.key;
+              const isActive = Boolean(draft.enabled);
+              const isReminder = wf.triggerEvent === 'inactivity_reminder';
+
+              return (
+                <div
+                  key={wf.key}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setEditingKey(wf.key)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setEditingKey(wf.key);
+                    }
+                  }}
+                  className={`group text-left bg-slate-900/90 hover:bg-slate-900 border rounded-3xl p-5 shadow-xl cursor-pointer transition-all duration-200 flex flex-col justify-between gap-4 ${
+                    isActive
+                      ? 'border-emerald-700/60 hover:border-emerald-500/80'
+                      : 'border-slate-800 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-base">{getWorkflowIcon(wf)}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            isActive
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : 'bg-slate-800 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          {isActive ? 'ACTIVE' : 'PAUSED'}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleWorkflow(wf);
+                        }}
+                        className={`shrink-0 px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-all ${
                           isActive
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                            : 'bg-slate-800 text-slate-400 border-slate-700'
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                            : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
                         }`}
                       >
-                        {isActive ? 'ACTIVE' : 'PAUSED'}
-                      </span>
+                        {isActive ? '● Active' : '○ Paused'}
+                      </button>
                     </div>
-                    <p className="text-xs text-slate-400 leading-relaxed">
-                      {wf.description}
-                    </p>
+
+                    <div className="space-y-1">
+                      <h4 className="text-sm font-black text-white group-hover:text-emerald-300 transition-colors">
+                        {wf.name}
+                      </h4>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        {wf.description}
+                      </p>
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isSaving}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleWorkflow(wf);
-                    }}
-                    className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                      isActive
-                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
-                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                    }`}
-                    title={isActive ? 'Click to pause workflow' : 'Click to activate workflow'}
-                  >
-                    {isActive ? '● Active' : '○ Paused'}
-                  </button>
+                  <div className="pt-3 border-t border-slate-800/90 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                    {isReminder ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 font-semibold text-slate-200">
+                        📅 {formatDaysSummary(draft.scheduleDays)} • {draft.inactivityDays ?? 5}d inactive
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 font-semibold text-slate-200">
+                        ⏱ {draft.delayMinutes ?? 1} min delay
+                      </span>
+                    )}
+
+                    <span className="text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
+                      Edit →
+                    </span>
+                  </div>
                 </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
-                <div className="pt-3 border-t border-slate-800/90 flex items-center justify-between gap-3 flex-wrap text-[11px]">
-                  <div className="flex items-center gap-2 flex-wrap text-slate-400">
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 font-semibold text-slate-200">
-                      ⏱ {draft.delayMinutes ?? 1} min delay
-                    </span>
-                    <span>
-                      Since {formatDateTimeIST(wf.activeSince)}
-                    </span>
-                  </div>
+      {/* ── Section 2: Manual Plan Approval Templates (Never Auto) ──────────── */}
+      <div className="space-y-3">
+        <div className="px-1">
+          <h3 className="text-sm font-black text-white">💳 Plan Approval Email Templates (Manual Send Only)</h3>
+          <p className="text-[11px] text-slate-400">
+            Admin Panel se plan manually approve karne ke baad card khol kar customer ka email daalein aur bhej dein — ye automatic kabhi nahi chalenge.
+          </p>
+        </div>
 
-                  <span className="text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
-                    Edit Mail &amp; Test →
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {manualTemplates.map((wf) => (
+            <div
+              key={wf.key}
+              role="button"
+              tabIndex={0}
+              onClick={() => setEditingKey(wf.key)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setEditingKey(wf.key);
+                }
+              }}
+              className="group text-left bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-emerald-600/60 rounded-3xl p-4 sm:p-5 shadow-xl cursor-pointer transition-all duration-200 flex flex-col justify-between gap-3"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-base">{getWorkflowIcon(wf)}</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    MANUAL ONLY
                   </span>
                 </div>
+                <h4 className="text-sm font-black text-white group-hover:text-emerald-300 transition-colors">
+                  {wf.name}
+                </h4>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  {wf.description}
+                </p>
               </div>
-            );
-          })}
-        </div>
-      )}
 
-      {/* ── Expanded Workflow Editor Modal ──────────────────────────────────── */}
+              <div className="pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-[11px]">
+                <span className="text-slate-500">Click to enter email</span>
+                <span className="text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
+                  Open &amp; Send →
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Expanded Workflow / Manual Template Modal ───────────────────────── */}
       {editingWorkflow && editingDraft && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in"
@@ -386,21 +550,25 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
             <div className="p-4 sm:p-5 bg-slate-950/90 border-b border-slate-800 flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-lg">
-                    {editingWorkflow.triggerEvent === 'signup' ? '👋' : '📱'}
-                  </span>
+                  <span className="text-lg">{getWorkflowIcon(editingWorkflow)}</span>
                   <h3 className="text-base sm:text-lg font-black text-white">
                     {editingWorkflow.name}
                   </h3>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                      editingDraft.enabled
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                        : 'bg-slate-800 text-slate-400 border-slate-700'
-                    }`}
-                  >
-                    {editingDraft.enabled ? 'ACTIVE' : 'PAUSED'}
-                  </span>
+                  {editingWorkflow.isManual ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                      MANUAL SEND
+                    </span>
+                  ) : (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        editingDraft.enabled
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : 'bg-slate-800 text-slate-400 border-slate-700'
+                      }`}
+                    >
+                      {editingDraft.enabled ? 'ACTIVE' : 'PAUSED'}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-400">
                   {editingWorkflow.description}
@@ -408,18 +576,20 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={savingKey === editingWorkflow.key}
-                  onClick={() => handleToggleWorkflow(editingWorkflow)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                    editingDraft.enabled
-                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                  }`}
-                >
-                  {editingDraft.enabled ? '● Active (Pause)' : '○ Paused (Activate)'}
-                </button>
+                {!editingWorkflow.isManual && (
+                  <button
+                    type="button"
+                    disabled={savingKey === editingWorkflow.key}
+                    onClick={() => handleToggleWorkflow(editingWorkflow)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                      editingDraft.enabled
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    {editingDraft.enabled ? '● Active (Pause)' : '○ Paused (Activate)'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setEditingKey(null)}
@@ -433,25 +603,164 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
 
             {/* Modal Body */}
             <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
-              {/* Delay Setting */}
-              <div className="flex items-center justify-between gap-3 bg-slate-950/70 border border-slate-800 rounded-2xl px-4 py-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-200">
-                    Send Delay (Minutes)
-                  </label>
-                  <span className="text-[11px] text-slate-500">
-                    Trigger ke kitne minute baad mail bhejna hai (0 = turant)
-                  </span>
+              {/* Manual Send Bar (Top of Manual Plan Template Modal) */}
+              {editingWorkflow.isManual && (
+                <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-800/50 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-emerald-300">
+                      ✉️ Send This Plan Approval Email to Customer
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      No `[TEST]` prefix — direct customer mail
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="email"
+                      value={editingManualRec.email}
+                      onChange={e =>
+                        setManualRecipientMap(prev => ({
+                          ...prev,
+                          [editingWorkflow.key]: {
+                            ...(prev[editingWorkflow.key] || {}),
+                            email: e.target.value
+                          }
+                        }))
+                      }
+                      placeholder="Customer email (e.g. user@gmail.com)"
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={editingManualRec.name}
+                      onChange={e =>
+                        setManualRecipientMap(prev => ({
+                          ...prev,
+                          [editingWorkflow.key]: {
+                            ...(prev[editingWorkflow.key] || {}),
+                            name: e.target.value
+                          }
+                        }))
+                      }
+                      placeholder="Customer name (optional, for {{name}})"
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={sendingManualKey === editingWorkflow.key}
+                    onClick={() => handleSendManual(editingWorkflow)}
+                    className="w-full py-2.5 rounded-xl text-xs sm:text-sm font-black bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 transition-all"
+                  >
+                    {sendingManualKey === editingWorkflow.key ? 'Sending Email…' : '✉️ Send Plan Approval Email Now'}
+                  </button>
                 </div>
-                <input
-                  type="number"
-                  min={0}
-                  max={10080}
-                  value={editingDraft.delayMinutes}
-                  onChange={e => updateDraft(editingWorkflow.key, 'delayMinutes', e.target.value)}
-                  className="w-24 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs font-bold text-white text-center outline-none"
-                />
-              </div>
+              )}
+
+              {/* Weekly Reminder Schedule Controls (only for inactivity_reminder) */}
+              {editingWorkflow.triggerEvent === 'inactivity_reminder' && (
+                <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3.5">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-200">
+                      Select Days of Week (e.g. 2 Days / Week)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WEEKDAYS.map(day => {
+                        const selected = (editingDraft.scheduleDays || []).includes(day.id);
+                        return (
+                          <button
+                            key={day.id}
+                            type="button"
+                            onClick={() => toggleScheduleDay(editingWorkflow.key, day.id)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                              selected
+                                ? 'bg-emerald-600 text-white border-emerald-500'
+                                : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                            }`}
+                          >
+                            {day.short}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-300">Send Time (IST)</label>
+                      <select
+                        value={editingDraft.scheduleHourIST ?? 11}
+                        onChange={e => updateDraft(editingWorkflow.key, 'scheduleHourIST', Number(e.target.value))}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs text-white outline-none"
+                      >
+                        {Array.from({ length: 24 }, (_, hr) => (
+                          <option key={hr} value={hr}>
+                            {formatHourIST(hr)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-300">Inactive For (Days)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={90}
+                        value={editingDraft.inactivityDays ?? 5}
+                        onChange={e => updateDraft(editingWorkflow.key, 'inactivityDays', e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs text-white outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-300">Gap Between Mails (Days)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={editingDraft.cooldownDays ?? 3}
+                        onChange={e => updateDraft(editingWorkflow.key, 'cooldownDays', e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs text-white outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold text-slate-300">Target Users</label>
+                    <select
+                      value={editingDraft.targetAudience || 'connected_only'}
+                      onChange={e => updateDraft(editingWorkflow.key, 'targetAudience', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs text-white outline-none"
+                    >
+                      <option value="connected_only">WhatsApp Connected Users (Who are not using recently)</option>
+                      <option value="all_inactive">All Inactive Signed-Up Users</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Delay Setting (Only for Signup / WhatsApp Connect triggers) */}
+              {(editingWorkflow.triggerEvent === 'signup' || editingWorkflow.triggerEvent === 'whatsapp_connect') && (
+                <div className="flex items-center justify-between gap-3 bg-slate-950/70 border border-slate-800 rounded-2xl px-4 py-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-200">
+                      Send Delay (Minutes)
+                    </label>
+                    <span className="text-[11px] text-slate-500">
+                      Trigger ke kitne minute baad mail bhejna hai (0 = turant)
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10080}
+                    value={editingDraft.delayMinutes}
+                    onChange={e => updateDraft(editingWorkflow.key, 'delayMinutes', e.target.value)}
+                    className="w-24 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs font-bold text-white text-center outline-none"
+                  />
+                </div>
+              )}
 
               {/* Separate Subject Field */}
               <div className="space-y-1.5">
@@ -492,7 +801,7 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
                   </div>
                 </div>
                 <textarea
-                  rows={10}
+                  rows={9}
                   value={editingDraft.body}
                   onChange={e => updateDraft(editingWorkflow.key, 'body', e.target.value)}
                   placeholder="Write your email message here..."
@@ -500,30 +809,32 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
                 />
               </div>
 
-              {/* Quick Send Test Email */}
-              <div className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-2xl p-2.5">
-                <input
-                  type="email"
-                  value={testEmailMap[editingWorkflow.key] ?? adminEmail}
-                  onChange={e => setTestEmailMap(prev => ({ ...prev, [editingWorkflow.key]: e.target.value }))}
-                  placeholder="Test recipient email..."
-                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs text-white outline-none"
-                />
-                <button
-                  type="button"
-                  disabled={testingKey === editingWorkflow.key}
-                  onClick={() => handleSendTest(editingWorkflow)}
-                  className="shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50 transition-all"
-                >
-                  {testingKey === editingWorkflow.key ? 'Sending…' : 'Send Test Mail'}
-                </button>
-              </div>
+              {/* Quick Send Test Email (For Automated Workflows) */}
+              {!editingWorkflow.isManual && (
+                <div className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-2xl p-2.5">
+                  <input
+                    type="email"
+                    value={testEmailMap[editingWorkflow.key] ?? adminEmail}
+                    onChange={e => setTestEmailMap(prev => ({ ...prev, [editingWorkflow.key]: e.target.value }))}
+                    placeholder="Test recipient email..."
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-500 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={testingKey === editingWorkflow.key}
+                    onClick={() => handleSendTest(editingWorkflow)}
+                    className="shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50 transition-all"
+                  >
+                    {testingKey === editingWorkflow.key ? 'Sending…' : 'Send Test Mail'}
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Modal Footer */}
             <div className="p-4 sm:px-6 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-3 flex-wrap">
               <span className="text-[11px] text-slate-500">
-                Active since: {formatDateTimeIST(editingWorkflow.activeSince)} • Last saved: {formatDateTimeIST(editingWorkflow.updatedAt)}
+                Last saved: {formatDateTimeIST(editingWorkflow.updatedAt)}
               </span>
 
               <div className="flex items-center gap-2.5">
@@ -548,12 +859,12 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
         </div>
       )}
 
-      {/* ── Recent Automated Email Logs ─────────────────────────────────────── */}
+      {/* ── Recent Automated & Manual Email Logs ────────────────────────────── */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
         <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-black text-white">Recent Automated Emails ({filteredLogs.length})</h3>
-            <p className="text-[11px] text-slate-400">Latest 50 scheduled, sent, or failed workflow emails.</p>
+            <h3 className="text-sm font-black text-white">Recent Sent &amp; Queued Emails ({filteredLogs.length})</h3>
+            <p className="text-[11px] text-slate-400">Latest 50 automated and manual emails sent from Admin Panel.</p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -586,7 +897,7 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
             <thead>
               <tr className="bg-slate-950/70 text-slate-400 border-b border-slate-800">
                 <th className="py-3 px-4 font-bold">Recipient</th>
-                <th className="py-3 px-4 font-bold">Workflow</th>
+                <th className="py-3 px-4 font-bold">Template / Workflow</th>
                 <th className="py-3 px-4 font-bold">Status</th>
                 <th className="py-3 px-4 font-bold">Scheduled / Sent</th>
                 <th className="py-3 px-4 font-bold">Note / Error</th>
@@ -597,7 +908,7 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
               {filteredLogs.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-500">
-                    No automated email logs yet. Only brand-new users after workflow activation will appear here.
+                    No email logs yet.
                   </td>
                 </tr>
               ) : (
