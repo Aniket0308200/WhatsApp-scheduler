@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import {
   adminGetEmailAutomation,
@@ -586,14 +587,15 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
         </div>
       </div>
 
-      {/* ── Expanded Workflow / Manual Template Modal ───────────────────────── */}
-      {editingWorkflow && editingDraft && (
+      {/* ── Expanded Workflow / Manual Template Modal (Portal to document.body to avoid parent space-y margin) ── */}
+      {editingWorkflow && editingDraft && createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in"
+          className="fixed inset-0 z-[9999] m-0 flex items-center justify-center p-3 sm:p-5 bg-[#00000090] backdrop-blur-md animate-fade-in"
           onClick={() => setEditingKey(null)}
         >
           <div
-            className="max-w-2xl w-full bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+            className="max-w-2xl w-full bg-slate-900 border border-slate-700/80 rounded-3xl overflow-hidden max-h-[92vh] flex flex-col"
+            style={{ boxShadow: '0 0 100px -12px rgb(255 255 255 / 25%)' }}
             onClick={e => e.stopPropagation()}
           >
             {/* Modal Header */}
@@ -1005,7 +1007,8 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── Recent Automated & Manual Email Logs ────────────────────────────── */}

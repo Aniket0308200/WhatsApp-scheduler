@@ -2725,7 +2725,7 @@ export default function AdminPanel() {
       {/* ── Screenshot Modal Viewer ─────────────────────────────────────────── */}
       {previewScreenshot && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+          className="fixed inset-0 z-[9999] m-0 flex items-center justify-center p-4 bg-[#00000090] backdrop-blur-md animate-fade-in"
           onClick={() => setPreviewScreenshot(null)}
         >
           <div
@@ -2765,7 +2765,7 @@ export default function AdminPanel() {
       {/* ── User Activity & Schedules Overview Modal ────────────────────── */}
       {selectedUserForDetails && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-fade-in"
+          className="fixed inset-0 z-[9999] m-0 flex items-center justify-center p-3 sm:p-5 bg-[#00000090] backdrop-blur-md animate-fade-in"
           onClick={() => setSelectedUserForDetails(null)}
         >
           <div

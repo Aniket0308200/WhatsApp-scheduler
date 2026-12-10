@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import { adminGetAnalytics } from '../api';
 
@@ -898,8 +899,8 @@ export default function AdminAnalyticsTab({ token }) {
       </div>
 
       {/* ── Google Ads Style Date Range Modal (Image 2) ────────────────────────── */}
-      {showCalendarModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+      {showCalendarModal && createPortal(
+        <div className="fixed inset-0 z-[9999] m-0 bg-[#00000090] backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
           <div className="bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between">
@@ -1029,7 +1030,8 @@ export default function AdminAnalyticsTab({ token }) {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
