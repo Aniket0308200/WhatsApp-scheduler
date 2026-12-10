@@ -2174,7 +2174,7 @@ export default function AdminPanel() {
         {/* TAB 6: AUTO EMAIL WORKFLOWS (ZOHO SMTP)                            */}
         {/* ─────────────────────────────────────────────────────────────────── */}
         {activeTab === 'email_automation' && (
-          <AdminEmailTab token={token} adminEmail={adminUser?.email} />
+          <AdminEmailTab token={token} adminEmail={adminUser?.email} users={users} />
         )}
       </main>
 

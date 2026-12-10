@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import toast from 'react-hot-toast';
 import {
   adminGetEmailAutomation,
@@ -52,7 +52,7 @@ function formatDateTimeIST(dt) {
   }
 }
 
-export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gmail.com' }) {
+export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gmail.com', users = [] }) {
   const [loading, setLoading] = useState(true);
   const [smtp, setSmtp] = useState(null);
   const [workflows, setWorkflows] = useState([]);
@@ -68,6 +68,8 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   const [logFilter, setLogFilter] = useState('all');
   const [showSmtpGuide, setShowSmtpGuide] = useState(false);
   const [editingKey, setEditingKey] = useState(null);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
 
   const loadData = useCallback(async () => {
     if (!token) return;
@@ -109,13 +111,28 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   }, [loadData]);
 
   useEffect(() => {
+    setDropdownOpen(false);
     if (!editingKey) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setEditingKey(null);
+      if (e.key === 'Escape') {
+        setDropdownOpen(false);
+        setEditingKey(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editingKey]);
+
+  useEffect(() => {
+    if (!dropdownOpen) return undefined;
+    const handleOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [dropdownOpen]);
 
   const updateDraft = (key, field, value) => {
     setDrafts(prev => ({
@@ -299,9 +316,42 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   const manualTemplates = workflows.filter(w => Boolean(w.isManual));
   const filteredLogs = logs.filter(l => logFilter === 'all' || l.status === logFilter);
 
+  const emailUsers = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    for (const u of users) {
+      const em = String(u?.email || '').trim();
+      if (!em || !em.includes('@') || em.toLowerCase().includes('no email')) continue;
+      const lower = em.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      list.push({
+        id: u.id || lower,
+        email: em,
+        name: u.name && u.name !== 'User' ? u.name : '',
+        phone: u.phone || '',
+        plan: u.plan || 'free'
+      });
+    }
+    return list;
+  }, [users]);
+
   const editingWorkflow = editingKey ? workflows.find(w => w.key === editingKey) : null;
   const editingDraft = editingWorkflow ? drafts[editingWorkflow.key] || editingWorkflow : null;
   const editingManualRec = editingWorkflow ? manualRecipientMap[editingWorkflow.key] || { email: '', name: '' } : { email: '', name: '' };
+
+  const filteredDropdownUsers = useMemo(() => {
+    const q = String(editingManualRec.email || '').trim().toLowerCase();
+    if (!q) return emailUsers.slice(0, 50);
+    return emailUsers
+      .filter(
+        u =>
+          u.email.toLowerCase().includes(q) ||
+          u.name.toLowerCase().includes(q) ||
+          String(u.phone || '').includes(q)
+      )
+      .slice(0, 50);
+  }, [emailUsers, editingManualRec.email]);
 
   const getWorkflowIcon = (wf) => {
     if (wf.triggerEvent === 'signup') return '👋';
@@ -603,33 +653,107 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
 
             {/* Modal Body */}
             <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
-              {/* Manual Send Bar (Top of Manual Plan Template Modal) */}
+              {/* Inbox-Style Recipient Picker + Name (For Manual Plan Templates) */}
               {editingWorkflow.isManual && (
-                <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-800/50 space-y-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-emerald-300">
-                      ✉️ Send This Plan Approval Email to Customer
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      No `[TEST]` prefix — direct customer mail
-                    </span>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                  <div className="sm:col-span-8 space-y-1.5 relative" ref={dropdownRef}>
+                    <label className="block text-xs font-bold text-slate-200">
+                      To (Select User or Type Email)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="email"
+                        value={editingManualRec.email}
+                        onFocus={() => setDropdownOpen(true)}
+                        onClick={() => setDropdownOpen(true)}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setDropdownOpen(true);
+                          setManualRecipientMap(prev => ({
+                            ...prev,
+                            [editingWorkflow.key]: {
+                              ...(prev[editingWorkflow.key] || {}),
+                              email: val
+                            }
+                          }));
+                        }}
+                        placeholder="Click to choose user or type email..."
+                        className="w-full pl-3.5 pr-14 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition-all"
+                      />
+                      <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                        {editingManualRec.email && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setManualRecipientMap(prev => ({
+                                ...prev,
+                                [editingWorkflow.key]: { email: '', name: '' }
+                              }));
+                              setDropdownOpen(true);
+                            }}
+                            className="text-slate-400 hover:text-white text-xs px-1"
+                            title="Clear"
+                          >
+                            ✕
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDropdownOpen(p => !p)}
+                          className="text-slate-400 hover:text-emerald-400 text-xs px-1"
+                          title="Toggle user list"
+                        >
+                          ▾
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Searchable User Email Dropdown */}
+                    {dropdownOpen && (
+                      <div className="absolute left-0 right-0 top-full mt-1.5 z-50 max-h-60 overflow-y-auto bg-slate-950 border border-slate-700 rounded-2xl shadow-2xl divide-y divide-slate-800/80">
+                        {filteredDropdownUsers.length === 0 ? (
+                          <div className="px-3.5 py-3 text-xs text-slate-400">
+                            No matching registered user — you can still send directly to this typed email.
+                          </div>
+                        ) : (
+                          filteredDropdownUsers.map(u => (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => {
+                                setManualRecipientMap(prev => ({
+                                  ...prev,
+                                  [editingWorkflow.key]: {
+                                    email: u.email,
+                                    name: u.name || 'Sir'
+                                  }
+                                }));
+                                setDropdownOpen(false);
+                              }}
+                              className="w-full text-left px-3.5 py-2.5 hover:bg-slate-800/80 transition-colors flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-white truncate">
+                                  {u.email}
+                                </div>
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {u.name || 'Sir'}{u.phone ? ` • +${u.phone}` : ''}
+                                </div>
+                              </div>
+                              <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-800 text-slate-300 border border-slate-700">
+                                {u.plan}
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
-                      type="email"
-                      value={editingManualRec.email}
-                      onChange={e =>
-                        setManualRecipientMap(prev => ({
-                          ...prev,
-                          [editingWorkflow.key]: {
-                            ...(prev[editingWorkflow.key] || {}),
-                            email: e.target.value
-                          }
-                        }))
-                      }
-                      placeholder="Customer email (e.g. user@gmail.com)"
-                      className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none"
-                    />
+
+                  <div className="sm:col-span-4 space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-200">
+                      Name (Blank = Sir)
+                    </label>
                     <input
                       type="text"
                       value={editingManualRec.name}
@@ -642,18 +766,10 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
                           }
                         }))
                       }
-                      placeholder="Customer name (optional, for {{name}})"
-                      className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none"
+                      placeholder="Sir"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition-all"
                     />
                   </div>
-                  <button
-                    type="button"
-                    disabled={sendingManualKey === editingWorkflow.key}
-                    onClick={() => handleSendManual(editingWorkflow)}
-                    className="w-full py-2.5 rounded-xl text-xs sm:text-sm font-black bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 transition-all"
-                  >
-                    {sendingManualKey === editingWorkflow.key ? 'Sending Email…' : '✉️ Send Plan Approval Email Now'}
-                  </button>
                 </div>
               )}
 
@@ -833,27 +949,60 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
 
             {/* Modal Footer */}
             <div className="p-4 sm:px-6 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-3 flex-wrap">
-              <span className="text-[11px] text-slate-500">
-                Last saved: {formatDateTimeIST(editingWorkflow.updatedAt)}
-              </span>
+              {editingWorkflow.isManual ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={savingKey === editingWorkflow.key}
+                    onClick={() => handleSaveWorkflow(editingWorkflow)}
+                    className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50 transition-all"
+                  >
+                    {savingKey === editingWorkflow.key ? 'Saving…' : 'Save Template'}
+                  </button>
 
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setEditingKey(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  disabled={savingKey === editingWorkflow.key}
-                  onClick={() => handleSaveWorkflow(editingWorkflow)}
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 transition-all"
-                >
-                  {savingKey === editingWorkflow.key ? 'Saving…' : 'Save Template'}
-                </button>
-              </div>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingKey(null)}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sendingManualKey === editingWorkflow.key}
+                      onClick={() => handleSendManual(editingWorkflow)}
+                      className="px-5 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 transition-all"
+                    >
+                      {sendingManualKey === editingWorkflow.key ? 'Sending…' : '✉️ Send Email'}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="text-[11px] text-slate-500">
+                    Last saved: {formatDateTimeIST(editingWorkflow.updatedAt)}
+                  </span>
+
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingKey(null)}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingKey === editingWorkflow.key}
+                      onClick={() => handleSaveWorkflow(editingWorkflow)}
+                      className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 disabled:opacity-50 transition-all"
+                    >
+                      {savingKey === editingWorkflow.key ? 'Saving…' : 'Save Template'}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

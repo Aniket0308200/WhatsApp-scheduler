@@ -467,7 +467,7 @@ async function sendManualTemplateEmail({ workflowKey, workflowName, toEmail, rec
   if (!cleanEmail || !cleanEmail.includes('@')) {
     throw new Error('Please enter a valid recipient email address.');
   }
-  const cleanName = String(recipientName || '').trim() || 'there';
+  const cleanName = String(recipientName || '').trim() || 'Sir';
   const cleanSubject = renderTemplate(String(subject || '').trim(), { name: cleanName, email: cleanEmail });
   const cleanBody = renderTemplate(String(body || ''), { name: cleanName, email: cleanEmail });
 
