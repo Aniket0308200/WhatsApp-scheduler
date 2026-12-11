@@ -38,6 +38,12 @@ const FEATURED_BADGES = [
     src: 'https://boostdomainrating.com/api/badge/www.wascheduler.site?style=small',
     alt: 'WA Scheduler - Domain Rating',
   },
+  {
+    id: 'launchranking',
+    href: 'https://launchranking.com/projects/wa-scheduler?utm_source=badge',
+    src: 'https://launchranking.com/launchranking/images/badges/featured-on-light.svg',
+    alt: 'Featured on Launch Ranking',
+  },
 ];
 
 // Repeat badges inside one marquee half-track so the slider stays full & seamless at any badge count.
