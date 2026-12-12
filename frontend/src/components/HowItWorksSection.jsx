@@ -52,13 +52,13 @@ const VIDEO_GUIDES = {
       subtitle: 'Watch the complete flow from login and WhatsApp connect to upgrading plans and scheduling messages.'
     },
     part1: {
-      id: '6VE9ZUdqdvk',
-      badge: 'PART 1 • HINDI AUDIO',
+      id: 'n1dW8ZY9-CI',
+      badge: 'PART 1 • ENGLISH',
       title: 'Login, WA Connect & Free Schedule'
     },
     part2: {
-      id: 'aJCMh5zwc18',
-      badge: 'PART 2 • HINDI AUDIO',
+      id: 'YA2ND7vVitA',
+      badge: 'PART 2 • ENGLISH',
       title: 'Plan Upgrade & Paid Scheduling'
     }
   }
