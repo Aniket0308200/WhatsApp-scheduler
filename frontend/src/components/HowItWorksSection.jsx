@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 
 const STEPS = [
   {
@@ -24,7 +24,97 @@ const STEPS = [
   }
 ];
 
+const VIDEO_GUIDES = {
+  hi: {
+    full: {
+      id: 'UGSiTNL-f2I',
+      badge: 'FULL DEMO • HINDI',
+      title: 'Complete Walkthrough: Login, Free Scheduling & Plan Upgrade',
+      subtitle: 'Watch the entire flow end-to-end from account login to scheduling messages and upgrading your plan.'
+    },
+    part1: {
+      id: '6VE9ZUdqdvk',
+      badge: 'PART 1 • HINDI',
+      title: 'Login, WhatsApp Connect & Free Message Scheduling',
+      subtitle: 'How to sign in, pair your WhatsApp account, and schedule your first free message.'
+    },
+    part2: {
+      id: 'aJCMh5zwc18',
+      badge: 'PART 2 • HINDI',
+      title: 'How to Buy a Plan & Schedule Advanced Messages',
+      subtitle: 'Step-by-step guide to upgrading your plan and scheduling media, bulk, and paid features.'
+    }
+  },
+  en: {
+    full: {
+      id: 'xLWWA32TNJY',
+      badge: 'FULL DEMO • ENGLISH',
+      title: 'Complete Walkthrough: Login, Free Scheduling & Plan Upgrade',
+      subtitle: 'Watch the entire flow end-to-end from account login to scheduling messages and upgrading your plan.'
+    },
+    part1: {
+      id: '6VE9ZUdqdvk',
+      badge: 'PART 1 • HINDI AUDIO',
+      title: 'Login, WhatsApp Connect & Free Message Scheduling',
+      subtitle: 'How to sign in, pair your WhatsApp account, and schedule your first free message (English version coming soon).'
+    },
+    part2: {
+      id: 'aJCMh5zwc18',
+      badge: 'PART 2 • HINDI AUDIO',
+      title: 'How to Buy a Plan & Schedule Advanced Messages',
+      subtitle: 'Step-by-step guide to upgrading your plan and scheduling paid features (English version coming soon).'
+    }
+  }
+};
+
+function VideoCard({ video, isMain = false }) {
+  return (
+    <div
+      className={`bg-white/90 dark:bg-[#0e1519] backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-wa-dbdr shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col ${
+        isMain ? 'ring-1 ring-emerald-500/20' : ''
+      }`}
+    >
+      <div className="relative w-full aspect-video bg-slate-950">
+        <iframe
+          key={video.id}
+          src={`https://www.youtube.com/embed/${video.id}?rel=0`}
+          title={video.title}
+          loading="lazy"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowFullScreen
+          className="absolute inset-0 w-full h-full border-0"
+        />
+      </div>
+
+      <div className="p-4 sm:p-5 flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 dark:bg-emerald-500/15 border border-emerald-500/25">
+            {video.badge}
+          </span>
+          <a
+            href={`https://youtu.be/${video.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[11px] font-semibold text-slate-500 hover:text-emerald-600 dark:text-wa-dmuted dark:hover:text-emerald-400 transition-colors"
+          >
+            Watch on YouTube ↗
+          </a>
+        </div>
+        <h3 className={`${isMain ? 'text-base sm:text-lg' : 'text-sm sm:text-base'} font-bold text-slate-900 dark:text-white leading-snug`}>
+          {video.title}
+        </h3>
+        <p className="text-xs text-slate-600 dark:text-wa-dmuted leading-relaxed">
+          {video.subtitle}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function HowItWorksSection({ onGetStarted }) {
+  const [videoLang, setVideoLang] = useState('hi');
+  const activeGuide = VIDEO_GUIDES[videoLang] || VIDEO_GUIDES.hi;
+
   return (
     <section id="how-it-works" className="w-screen relative left-1/2 right-1/2 -ml-[50vw] -mr-[50vw] py-12 sm:py-16 bg-slate-50/40 dark:bg-wa-dsurf/30 backdrop-blur-[2px] border-y border-slate-200/60 dark:border-wa-dbdr/60">
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
@@ -75,6 +165,65 @@ export default function HowItWorksSection({ onGetStarted }) {
               </div>
             </div>
           ))}
+        </div>
+
+        {/* Interactive Video Walkthrough Showcase (Hindi / English Toggle) */}
+        <div className="mt-14 sm:mt-16 max-w-5xl mx-auto">
+          <div className="text-center space-y-3 mb-6">
+            <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              🎬 Watch Step-by-Step <span className="bg-gradient-to-r from-wa-teal to-emerald-500 bg-clip-text text-transparent dark:from-emerald-400 dark:to-wa-green">Video Demo</span>
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-wa-dmuted">
+              Choose your preferred language to watch the full demo or quick step-by-step parts.
+            </p>
+
+            {/* Centered Language Toggle Pill */}
+            <div className="pt-1 flex justify-center">
+              <div
+                className="inline-flex items-center p-1 rounded-2xl bg-white/90 dark:bg-[#0e1519] border border-slate-200 dark:border-wa-dbdr shadow-sm"
+                role="tablist"
+                aria-label="Demo video language"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={videoLang === 'hi'}
+                  onClick={() => setVideoLang('hi')}
+                  className={`px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    videoLang === 'hi'
+                      ? 'bg-gradient-to-r from-wa-teal to-emerald-500 text-white shadow-md shadow-emerald-500/25'
+                      : 'text-slate-600 dark:text-wa-dmuted hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Hindi
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={videoLang === 'en'}
+                  onClick={() => setVideoLang('en')}
+                  className={`px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    videoLang === 'en'
+                      ? 'bg-gradient-to-r from-wa-teal to-emerald-500 text-white shadow-md shadow-emerald-500/25'
+                      : 'text-slate-600 dark:text-wa-dmuted hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  English
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-5">
+            {/* Full Video Card */}
+            <VideoCard video={activeGuide.full} isMain />
+
+            {/* Part 1 & Part 2 Side-by-Side */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <VideoCard video={activeGuide.part1} />
+              <VideoCard video={activeGuide.part2} />
+            </div>
+          </div>
         </div>
 
         {/* CTA Button */}
