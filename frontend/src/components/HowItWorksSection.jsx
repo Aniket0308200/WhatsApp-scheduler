@@ -30,19 +30,17 @@ const VIDEO_GUIDES = {
       id: 'UGSiTNL-f2I',
       badge: 'FULL DEMO • HINDI',
       title: 'Complete Walkthrough: Login, Free Scheduling & Plan Upgrade',
-      subtitle: 'Watch the entire flow end-to-end from account login to scheduling messages and upgrading your plan.'
+      subtitle: 'Watch the complete flow from login and WhatsApp connect to upgrading plans and scheduling messages.'
     },
     part1: {
       id: '6VE9ZUdqdvk',
       badge: 'PART 1 • HINDI',
-      title: 'Login, WhatsApp Connect & Free Message Scheduling',
-      subtitle: 'How to sign in, pair your WhatsApp account, and schedule your first free message.'
+      title: 'Login, WA Connect & Free Schedule'
     },
     part2: {
       id: 'aJCMh5zwc18',
       badge: 'PART 2 • HINDI',
-      title: 'How to Buy a Plan & Schedule Advanced Messages',
-      subtitle: 'Step-by-step guide to upgrading your plan and scheduling media, bulk, and paid features.'
+      title: 'Plan Upgrade & Paid Scheduling'
     }
   },
   en: {
@@ -50,19 +48,17 @@ const VIDEO_GUIDES = {
       id: 'xLWWA32TNJY',
       badge: 'FULL DEMO • ENGLISH',
       title: 'Complete Walkthrough: Login, Free Scheduling & Plan Upgrade',
-      subtitle: 'Watch the entire flow end-to-end from account login to scheduling messages and upgrading your plan.'
+      subtitle: 'Watch the complete flow from login and WhatsApp connect to upgrading plans and scheduling messages.'
     },
     part1: {
       id: '6VE9ZUdqdvk',
       badge: 'PART 1 • HINDI AUDIO',
-      title: 'Login, WhatsApp Connect & Free Message Scheduling',
-      subtitle: 'How to sign in, pair your WhatsApp account, and schedule your first free message (English version coming soon).'
+      title: 'Login, WA Connect & Free Schedule'
     },
     part2: {
       id: 'aJCMh5zwc18',
       badge: 'PART 2 • HINDI AUDIO',
-      title: 'How to Buy a Plan & Schedule Advanced Messages',
-      subtitle: 'Step-by-step guide to upgrading your plan and scheduling paid features (English version coming soon).'
+      title: 'Plan Upgrade & Paid Scheduling'
     }
   }
 };
@@ -70,11 +66,11 @@ const VIDEO_GUIDES = {
 function VideoCard({ video, isMain = false }) {
   return (
     <div
-      className={`bg-white/90 dark:bg-[#0e1519] backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-wa-dbdr shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col ${
+      className={`bg-white/90 dark:bg-[#0e1519] backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-wa-dbdr shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full ${
         isMain ? 'ring-1 ring-emerald-500/20' : ''
       }`}
     >
-      <div className="relative w-full aspect-video bg-slate-950">
+      <div className="relative w-full aspect-video bg-slate-950 shrink-0">
         <iframe
           key={video.id}
           src={`https://www.youtube.com/embed/${video.id}?rel=0`}
@@ -86,7 +82,7 @@ function VideoCard({ video, isMain = false }) {
         />
       </div>
 
-      <div className={`${isMain ? 'px-3.5 py-2.5' : 'px-3 py-2'} flex flex-col gap-1`}>
+      <div className={`${isMain ? 'p-4 flex-1 justify-between' : 'px-3 py-2 flex-1 justify-center'} flex flex-col gap-1`}>
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 dark:bg-emerald-500/15 border border-emerald-500/25">
             {video.badge}
@@ -100,9 +96,17 @@ function VideoCard({ video, isMain = false }) {
             YouTube ↗
           </a>
         </div>
-        <h3 className={`${isMain ? 'text-xs sm:text-sm' : 'text-[11px] sm:text-xs'} font-bold text-slate-900 dark:text-white leading-snug line-clamp-1`}>
-          {video.title}
-        </h3>
+
+        <div>
+          <h3 className={`${isMain ? 'text-sm sm:text-base' : 'text-[11px] sm:text-xs line-clamp-1'} font-bold text-slate-900 dark:text-white leading-snug`}>
+            {video.title}
+          </h3>
+          {isMain && video.subtitle && (
+            <p className="mt-1 text-xs text-slate-600 dark:text-wa-dmuted leading-relaxed line-clamp-2">
+              {video.subtitle}
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -164,9 +168,9 @@ export default function HowItWorksSection({ onGetStarted }) {
           ))}
         </div>
 
-        {/* Interactive Video Walkthrough Showcase (Compact 1-Screen Fit) */}
-        <div className="mt-10 sm:mt-12 max-w-[540px] mx-auto">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-3.5">
+        {/* Interactive Video Walkthrough Showcase (Left: Full Video, Right: Part 1 + Part 2 Stacked Equal Height) */}
+        <div className="mt-12 max-w-4xl mx-auto">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-4">
             <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               🎬 Watch <span className="bg-gradient-to-r from-wa-teal to-emerald-500 bg-clip-text text-transparent dark:from-emerald-400 dark:to-wa-green">Video Demo</span>
             </h3>
@@ -206,12 +210,14 @@ export default function HowItWorksSection({ onGetStarted }) {
             </div>
           </div>
 
-          <div className="space-y-3.5">
-            {/* Full Video Card */}
-            <VideoCard video={activeGuide.full} isMain />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            {/* Left: Full Demo Video */}
+            <div className="lg:col-span-8">
+              <VideoCard video={activeGuide.full} isMain />
+            </div>
 
-            {/* Part 1 & Part 2 Side-by-Side */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {/* Right: Part 1 (Top) + Part 2 (Bottom) matching Left height */}
+            <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 lg:grid-rows-2 gap-4">
               <VideoCard video={activeGuide.part1} />
               <VideoCard video={activeGuide.part2} />
             </div>
