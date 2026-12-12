@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 
 const STEPS = [
   {
@@ -63,12 +64,73 @@ const VIDEO_GUIDES = {
   }
 };
 
-function VideoCard({ video, isMain = false }) {
+function VideoCard({ video, isMain = false, onOpenModal }) {
+  if (!isMain) {
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => onOpenModal?.(video)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpenModal?.(video);
+          }
+        }}
+        className="group bg-white/90 dark:bg-[#0e1519] backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-wa-dbdr hover:border-emerald-500/60 dark:hover:border-emerald-500/50 shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full cursor-pointer text-left"
+      >
+        <div className="relative w-full aspect-video bg-slate-950 shrink-0 overflow-hidden">
+          <img
+            src={`https://i.ytimg.com/vi/${video.id}/maxresdefault.jpg`}
+            onError={(e) => {
+              if (!e.currentTarget.dataset.fallback) {
+                e.currentTarget.dataset.fallback = '1';
+                e.currentTarget.src = `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`;
+              }
+            }}
+            alt={video.title}
+            loading="lazy"
+            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+          />
+          <div className="absolute inset-0 bg-black/30 group-hover:bg-black/45 transition-colors flex items-center justify-center">
+            <div className="w-12 h-12 rounded-full bg-emerald-500/95 group-hover:bg-emerald-400 text-white flex items-center justify-center shadow-lg shadow-emerald-500/40 group-hover:scale-110 transition-all">
+              <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current ml-0.5" aria-hidden="true">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            </div>
+          </div>
+          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-bold text-white backdrop-blur-xs border border-white/15">
+            ⛶ Big View
+          </span>
+        </div>
+
+        <div className="px-3 py-2 flex-1 justify-center flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 dark:bg-emerald-500/15 border border-emerald-500/25">
+              {video.badge}
+            </span>
+            <a
+              href={`https://youtu.be/${video.id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="text-[10px] font-semibold text-slate-500 hover:text-emerald-600 dark:text-wa-dmuted dark:hover:text-emerald-400 transition-colors shrink-0"
+            >
+              YouTube ↗
+            </a>
+          </div>
+
+          <h3 className="text-[11px] sm:text-xs line-clamp-1 font-bold text-slate-900 dark:text-white leading-snug group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+            {video.title}
+          </h3>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className={`bg-white/90 dark:bg-[#0e1519] backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-wa-dbdr shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full ${
-        isMain ? 'ring-1 ring-emerald-500/20' : ''
-      }`}
+      className="bg-white/90 dark:bg-[#0e1519] backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-wa-dbdr shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full ring-1 ring-emerald-500/20"
     >
       <div className="relative w-full aspect-video bg-slate-950 shrink-0">
         <iframe
@@ -82,7 +144,7 @@ function VideoCard({ video, isMain = false }) {
         />
       </div>
 
-      <div className={`${isMain ? 'p-4 flex-1 justify-between' : 'px-3 py-2 flex-1 justify-center'} flex flex-col gap-1`}>
+      <div className="p-4 flex-1 justify-between flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 dark:bg-emerald-500/15 border border-emerald-500/25">
             {video.badge}
@@ -98,10 +160,10 @@ function VideoCard({ video, isMain = false }) {
         </div>
 
         <div>
-          <h3 className={`${isMain ? 'text-sm sm:text-base' : 'text-[11px] sm:text-xs line-clamp-1'} font-bold text-slate-900 dark:text-white leading-snug`}>
+          <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-snug">
             {video.title}
           </h3>
-          {isMain && video.subtitle && (
+          {video.subtitle && (
             <p className="mt-1 text-xs text-slate-600 dark:text-wa-dmuted leading-relaxed line-clamp-2">
               {video.subtitle}
             </p>
@@ -114,7 +176,17 @@ function VideoCard({ video, isMain = false }) {
 
 export default function HowItWorksSection({ onGetStarted }) {
   const [videoLang, setVideoLang] = useState('hi');
+  const [activeModalVideo, setActiveModalVideo] = useState(null);
   const activeGuide = VIDEO_GUIDES[videoLang] || VIDEO_GUIDES.hi;
+
+  useEffect(() => {
+    if (!activeModalVideo) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setActiveModalVideo(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeModalVideo]);
 
   return (
     <section id="how-it-works" className="w-screen relative left-1/2 right-1/2 -ml-[50vw] -mr-[50vw] py-12 sm:py-16 bg-slate-50/40 dark:bg-wa-dsurf/30 backdrop-blur-[2px] border-y border-slate-200/60 dark:border-wa-dbdr/60">
@@ -216,13 +288,62 @@ export default function HowItWorksSection({ onGetStarted }) {
               <VideoCard video={activeGuide.full} isMain />
             </div>
 
-            {/* Right: Part 1 (Top) + Part 2 (Bottom) matching Left height */}
+            {/* Right: Part 1 (Top) + Part 2 (Bottom) matching Left height — click opens big modal */}
             <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 lg:grid-rows-2 gap-4">
-              <VideoCard video={activeGuide.part1} />
-              <VideoCard video={activeGuide.part2} />
+              <VideoCard video={activeGuide.part1} onOpenModal={setActiveModalVideo} />
+              <VideoCard video={activeGuide.part2} onOpenModal={setActiveModalVideo} />
             </div>
           </div>
         </div>
+
+        {/* Big Video Modal for Part 1 / Part 2 */}
+        {activeModalVideo && createPortal(
+          <div
+            className="fixed inset-0 z-[9999] m-0 flex items-center justify-center p-3 sm:p-6 bg-[#00000090] backdrop-blur-md animate-fade-in"
+            onClick={() => setActiveModalVideo(null)}
+          >
+            <div
+              className="max-w-4xl w-full bg-slate-950 border border-slate-700/80 rounded-3xl overflow-hidden flex flex-col"
+              style={{ boxShadow: '0 0 100px -12px rgb(255 255 255 / 25%)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Top Bar with Close Cross Button */}
+              <div className="px-4 sm:px-5 py-3 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    {activeModalVideo.badge}
+                  </span>
+                  <h4 className="text-xs sm:text-sm font-bold text-white truncate">
+                    {activeModalVideo.title}
+                  </h4>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveModalVideo(null)}
+                  className="shrink-0 w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
+                  aria-label="Close video"
+                  title="Close"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Big 16:9 Video Player */}
+              <div className="relative w-full aspect-video bg-black">
+                <iframe
+                  key={activeModalVideo.id}
+                  src={`https://www.youtube.com/embed/${activeModalVideo.id}?autoplay=1&rel=0`}
+                  title={activeModalVideo.title}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                  className="absolute inset-0 w-full h-full border-0"
+                />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
         {/* CTA Button */}
         <div className="mt-12 text-center">
