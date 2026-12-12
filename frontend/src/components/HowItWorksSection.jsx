@@ -86,26 +86,23 @@ function VideoCard({ video, isMain = false }) {
         />
       </div>
 
-      <div className="p-4 sm:p-5 flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 dark:bg-emerald-500/15 border border-emerald-500/25">
+      <div className={`${isMain ? 'px-3.5 py-2.5' : 'px-3 py-2'} flex flex-col gap-1`}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 dark:bg-emerald-500/15 border border-emerald-500/25">
             {video.badge}
           </span>
           <a
             href={`https://youtu.be/${video.id}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[11px] font-semibold text-slate-500 hover:text-emerald-600 dark:text-wa-dmuted dark:hover:text-emerald-400 transition-colors"
+            className="text-[10px] font-semibold text-slate-500 hover:text-emerald-600 dark:text-wa-dmuted dark:hover:text-emerald-400 transition-colors shrink-0"
           >
-            Watch on YouTube ↗
+            YouTube ↗
           </a>
         </div>
-        <h3 className={`${isMain ? 'text-base sm:text-lg' : 'text-sm sm:text-base'} font-bold text-slate-900 dark:text-white leading-snug`}>
+        <h3 className={`${isMain ? 'text-xs sm:text-sm' : 'text-[11px] sm:text-xs'} font-bold text-slate-900 dark:text-white leading-snug line-clamp-1`}>
           {video.title}
         </h3>
-        <p className="text-xs text-slate-600 dark:text-wa-dmuted leading-relaxed">
-          {video.subtitle}
-        </p>
       </div>
     </div>
   );
@@ -167,59 +164,54 @@ export default function HowItWorksSection({ onGetStarted }) {
           ))}
         </div>
 
-        {/* Interactive Video Walkthrough Showcase (Hindi / English Toggle) */}
-        <div className="mt-14 sm:mt-16 max-w-5xl mx-auto">
-          <div className="text-center space-y-3 mb-6">
-            <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-              🎬 Watch Step-by-Step <span className="bg-gradient-to-r from-wa-teal to-emerald-500 bg-clip-text text-transparent dark:from-emerald-400 dark:to-wa-green">Video Demo</span>
+        {/* Interactive Video Walkthrough Showcase (Compact 1-Screen Fit) */}
+        <div className="mt-10 sm:mt-12 max-w-[540px] mx-auto">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-3.5">
+            <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              🎬 Watch <span className="bg-gradient-to-r from-wa-teal to-emerald-500 bg-clip-text text-transparent dark:from-emerald-400 dark:to-wa-green">Video Demo</span>
             </h3>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-wa-dmuted">
-              Choose your preferred language to watch the full demo or quick step-by-step parts.
-            </p>
 
-            {/* Centered Language Toggle Pill */}
-            <div className="pt-1 flex justify-center">
-              <div
-                className="inline-flex items-center p-1 rounded-2xl bg-white/90 dark:bg-[#0e1519] border border-slate-200 dark:border-wa-dbdr shadow-sm"
-                role="tablist"
-                aria-label="Demo video language"
+            {/* Language Toggle Pill */}
+            <div
+              className="inline-flex items-center p-1 rounded-xl bg-white/90 dark:bg-[#0e1519] border border-slate-200 dark:border-wa-dbdr shadow-sm"
+              role="tablist"
+              aria-label="Demo video language"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={videoLang === 'hi'}
+                onClick={() => setVideoLang('hi')}
+                className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  videoLang === 'hi'
+                    ? 'bg-gradient-to-r from-wa-teal to-emerald-500 text-white shadow-sm shadow-emerald-500/25'
+                    : 'text-slate-600 dark:text-wa-dmuted hover:text-slate-900 dark:hover:text-white'
+                }`}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={videoLang === 'hi'}
-                  onClick={() => setVideoLang('hi')}
-                  className={`px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                    videoLang === 'hi'
-                      ? 'bg-gradient-to-r from-wa-teal to-emerald-500 text-white shadow-md shadow-emerald-500/25'
-                      : 'text-slate-600 dark:text-wa-dmuted hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  Hindi
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={videoLang === 'en'}
-                  onClick={() => setVideoLang('en')}
-                  className={`px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                    videoLang === 'en'
-                      ? 'bg-gradient-to-r from-wa-teal to-emerald-500 text-white shadow-md shadow-emerald-500/25'
-                      : 'text-slate-600 dark:text-wa-dmuted hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  English
-                </button>
-              </div>
+                Hindi
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={videoLang === 'en'}
+                onClick={() => setVideoLang('en')}
+                className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  videoLang === 'en'
+                    ? 'bg-gradient-to-r from-wa-teal to-emerald-500 text-white shadow-sm shadow-emerald-500/25'
+                    : 'text-slate-600 dark:text-wa-dmuted hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                English
+              </button>
             </div>
           </div>
 
-          <div className="space-y-5">
+          <div className="space-y-3.5">
             {/* Full Video Card */}
             <VideoCard video={activeGuide.full} isMain />
 
             {/* Part 1 & Part 2 Side-by-Side */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <VideoCard video={activeGuide.part1} />
               <VideoCard video={activeGuide.part2} />
             </div>
