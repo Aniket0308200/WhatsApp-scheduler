@@ -169,7 +169,7 @@ export default function HowItWorksSection({ onGetStarted }) {
         </div>
 
         {/* Interactive Video Walkthrough Showcase (Left: Full Video, Right: Part 1 + Part 2 Stacked Equal Height) */}
-        <div className="mt-12 max-w-4xl mx-auto">
+        <div className="mt-12 max-w-[70rem] mx-auto">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-4">
             <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               🎬 Watch <span className="bg-gradient-to-r from-wa-teal to-emerald-500 bg-clip-text text-transparent dark:from-emerald-400 dark:to-wa-green">Video Demo</span>
