@@ -10,6 +10,7 @@ import {
   adminCancelEmailJob,
   adminDeleteEmailJob
 } from '../api';
+import PaginationControl from './AdminPagination';
 
 const WEEKDAYS = [
   { id: 0, short: 'Sun' },
@@ -67,6 +68,8 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   const [testEmailMap, setTestEmailMap] = useState({});
   const [manualRecipientMap, setManualRecipientMap] = useState({});
   const [logFilter, setLogFilter] = useState('all');
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState(10);
   const [showSmtpGuide, setShowSmtpGuide] = useState(false);
   const [editingKey, setEditingKey] = useState(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -316,6 +319,12 @@ export default function AdminEmailTab({ token, adminEmail = 'aniketchouhan314@gm
   const autoWorkflows = workflows.filter(w => !w.isManual);
   const manualTemplates = workflows.filter(w => Boolean(w.isManual));
   const filteredLogs = logs.filter(l => logFilter === 'all' || l.status === logFilter);
+  const totalLogPages = Math.max(1, Math.ceil(filteredLogs.length / logPageSize));
+  const safeLogPage = Math.min(Math.max(1, logPage), totalLogPages);
+  const paginatedLogs = filteredLogs.slice(
+    (safeLogPage - 1) * logPageSize,
+    safeLogPage * logPageSize
+  );
 
   const emailUsers = useMemo(() => {
     const seen = new Set();
@@ -1024,7 +1033,10 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
               <button
                 key={statusKey}
                 type="button"
-                onClick={() => setLogFilter(statusKey)}
+                onClick={() => {
+                  setLogFilter(statusKey);
+                  setLogPage(1);
+                }}
                 className={`px-3 py-1 rounded-lg text-xs font-bold capitalize border transition-all ${
                   logFilter === statusKey
                     ? 'bg-emerald-500 text-white border-emerald-500'
@@ -1057,14 +1069,14 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
-              {filteredLogs.length === 0 ? (
+              {paginatedLogs.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-500">
                     No email logs yet.
                   </td>
                 </tr>
               ) : (
-                filteredLogs.map(log => (
+                paginatedLogs.map(log => (
                   <tr key={log._id} className="hover:bg-slate-800/30 transition-colors">
                     <td className="py-3 px-4">
                       <div className="font-bold text-white">{log.recipientName || 'User'}</div>
@@ -1118,6 +1130,15 @@ EMAIL_FROM_ADDRESS=support@wascheduler.site`}
             </tbody>
           </table>
         </div>
+
+        <PaginationControl
+          currentPage={safeLogPage}
+          totalItems={filteredLogs.length}
+          pageSize={logPageSize}
+          onPageChange={setLogPage}
+          onPageSizeChange={setLogPageSize}
+          pageSizeOptions={[5, 10, 15, 25, 50]}
+        />
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import { adminGetAnalytics } from '../api';
+import PaginationControl from './AdminPagination';
 
 // ─── Kolkata Time Date Helpers ───────────────────────────────────────────────
 function getKolkataDateString(d = new Date()) {
@@ -458,6 +459,8 @@ export default function AdminAnalyticsTab({ token }) {
   const [analyticsData, setAnalyticsData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [showBreakdownTable, setShowBreakdownTable] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(10);
 
   // Fetch Analytics from Backend
   const fetchAnalytics = useCallback(async (start, end) => {
@@ -527,6 +530,16 @@ export default function AdminAnalyticsTab({ token }) {
   };
 
   const timeline = analyticsData?.timeline || [];
+  const totalTimelinePages = Math.max(1, Math.ceil(timeline.length / tablePageSize));
+  const safeTablePage = Math.min(Math.max(1, tablePage), totalTimelinePages);
+  const paginatedTimeline = useMemo(() => {
+    const startIdx = (safeTablePage - 1) * tablePageSize;
+    return timeline.slice(startIdx, startIdx + tablePageSize);
+  }, [timeline, safeTablePage, tablePageSize]);
+
+  useEffect(() => {
+    setTablePage(1);
+  }, [dateRange.start, dateRange.end]);
 
   const currentPresetLabel = useMemo(() => {
     const found = PRESET_OPTIONS.find(p => p.key === selectedPreset);
@@ -861,39 +874,49 @@ export default function AdminAnalyticsTab({ token }) {
         </button>
 
         {showBreakdownTable && (
-          <div className="overflow-x-auto border-t border-slate-800">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-950/80 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="py-2 px-3 font-bold">Date (IST)</th>
-                  <th className="py-2 px-3 font-bold">Unique Visitors</th>
-                  <th className="py-2 px-3 font-bold">Total Clicks</th>
-                  <th className="py-2 px-3 font-bold">Logins</th>
-                  <th className="py-2 px-3 font-bold">WhatsApp Connected</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 font-mono text-xs">
-                {timeline.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="py-1.5 px-3 text-slate-300 font-sans font-medium">
-                      {formatDateDisplay(row.date)}
-                    </td>
-                    <td className="py-1.5 px-3 text-sky-400 font-bold">
-                      {row.uniqueVisitors}
-                    </td>
-                    <td className="py-1.5 px-3 text-indigo-400 font-bold">
-                      {row.totalViews}
-                    </td>
-                    <td className="py-1.5 px-3 text-emerald-400 font-bold">
-                      {row.logins}
-                    </td>
-                    <td className="py-1.5 px-3 text-green-400 font-bold">
-                      {row.whatsappConnected}
-                    </td>
+          <div className="border-t border-slate-800">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-300">
+                <thead className="bg-slate-950/80 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="py-2 px-3 font-bold">Date (IST)</th>
+                    <th className="py-2 px-3 font-bold">Unique Visitors</th>
+                    <th className="py-2 px-3 font-bold">Total Clicks</th>
+                    <th className="py-2 px-3 font-bold">Logins</th>
+                    <th className="py-2 px-3 font-bold">WhatsApp Connected</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 font-mono text-xs">
+                  {paginatedTimeline.map((row, idx) => (
+                    <tr key={row.date || idx} className="hover:bg-slate-800/40 transition-colors">
+                      <td className="py-1.5 px-3 text-slate-300 font-sans font-medium">
+                        {formatDateDisplay(row.date)}
+                      </td>
+                      <td className="py-1.5 px-3 text-sky-400 font-bold">
+                        {row.uniqueVisitors}
+                      </td>
+                      <td className="py-1.5 px-3 text-indigo-400 font-bold">
+                        {row.totalViews}
+                      </td>
+                      <td className="py-1.5 px-3 text-emerald-400 font-bold">
+                        {row.logins}
+                      </td>
+                      <td className="py-1.5 px-3 text-green-400 font-bold">
+                        {row.whatsappConnected}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <PaginationControl
+              currentPage={safeTablePage}
+              totalItems={timeline.length}
+              pageSize={tablePageSize}
+              onPageChange={setTablePage}
+              onPageSizeChange={setTablePageSize}
+              pageSizeOptions={[5, 10, 15, 25, 50]}
+            />
           </div>
         )}
       </div>
