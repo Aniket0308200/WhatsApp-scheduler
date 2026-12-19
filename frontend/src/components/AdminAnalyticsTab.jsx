@@ -121,6 +121,7 @@ function CloudflareChart({
   secondaryTitle = '',
   totalValue = 0,
   secondaryTotal = 0,
+  namesKey = null,
   height = 115
 }) {
   const [hoverIndex, setHoverIndex] = useState(null);
@@ -402,39 +403,79 @@ function CloudflareChart({
         </svg>
 
         {/* Hover Tooltip Card */}
-        {activePoint && hoverIndex !== null && data[hoverIndex] && (
-          <div
-            className="absolute top-1 pointer-events-none z-10 bg-slate-950/95 border border-slate-700/80 shadow-xl rounded-lg px-2 py-1 text-[10px] backdrop-blur-md transition-all duration-75"
-            style={{
-              left: `${Math.min(85, Math.max(15, (activePoint.x / svgWidth) * 100))}%`,
-              transform: 'translateX(-50%)'
-            }}
-          >
-            <div className="font-bold text-slate-300 border-b border-slate-800 pb-0.5 mb-0.5">
-              📅 {formatDateDisplay(data[hoverIndex].date)}
-            </div>
-            <div className="flex items-center justify-between gap-3 py-0.2">
-              <span className="flex items-center gap-1 text-slate-400">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
-                {title}:
-              </span>
-              <strong className="text-white font-mono font-bold">
-                {data[hoverIndex][metricKey] || 0}
-              </strong>
-            </div>
-            {secondaryKey && (
+        {activePoint && hoverIndex !== null && data[hoverIndex] && (() => {
+          const hoveredRow = data[hoverIndex];
+          const names = namesKey && Array.isArray(hoveredRow[namesKey]) ? hoveredRow[namesKey] : [];
+          return (
+            <div
+              className="absolute top-1 pointer-events-none z-20 bg-slate-950/95 border border-slate-700/80 shadow-xl rounded-lg px-2.5 py-1.5 text-[10px] backdrop-blur-md transition-all duration-75 min-w-[140px] max-w-[230px]"
+              style={{
+                left: `${Math.min(82, Math.max(18, (activePoint.x / svgWidth) * 100))}%`,
+                transform: 'translateX(-50%)'
+              }}
+            >
+              <div className="font-bold text-slate-300 border-b border-slate-800 pb-0.5 mb-0.5">
+                📅 {formatDateDisplay(hoveredRow.date)}
+              </div>
               <div className="flex items-center justify-between gap-3 py-0.2">
                 <span className="flex items-center gap-1 text-slate-400">
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: secondaryColor }} />
-                  {secondaryTitle}:
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
+                  {title}:
                 </span>
-                <strong className="text-purple-300 font-mono font-bold">
-                  {data[hoverIndex][secondaryKey] || 0}
+                <strong className="text-white font-mono font-bold">
+                  {hoveredRow[metricKey] || 0}
                 </strong>
               </div>
-            )}
-          </div>
-        )}
+              {secondaryKey && (
+                <div className="flex items-center justify-between gap-3 py-0.2">
+                  <span className="flex items-center gap-1 text-slate-400">
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: secondaryColor }} />
+                    {secondaryTitle}:
+                  </span>
+                  <strong className="text-purple-300 font-mono font-bold">
+                    {hoveredRow[secondaryKey] || 0}
+                  </strong>
+                </div>
+              )}
+              {names.length > 0 && (
+                <div className="mt-1 pt-1 border-t border-slate-800 space-y-0.5">
+                  <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                    Users ({names.length})
+                  </div>
+                  <div className="text-[10px] text-slate-200 leading-snug break-words">
+                    {names.slice(0, 8).join(', ')}
+                    {names.length > 8 ? ` +${names.length - 8} more` : ''}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+    </div>
+  );
+}
+
+// ─── Hoverable Table Cell Showing User Names ───────────────────────────────
+function MetricWithNames({ count = 0, names = [], colorClass = 'text-white', label = 'Users' }) {
+  const cleanNames = Array.isArray(names) ? names.filter(Boolean) : [];
+  if (cleanNames.length === 0) {
+    return <span className={`${colorClass} font-bold`}>{count}</span>;
+  }
+
+  return (
+    <div className="relative inline-flex items-center gap-1.5 group/names cursor-default" title={`${label}: ${cleanNames.join(', ')}`}>
+      <span className={`${colorClass} font-bold`}>{count}</span>
+      <span className="px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/80 text-[9px] font-sans font-semibold text-slate-300 group-hover/names:border-emerald-500/60 group-hover/names:text-emerald-300 transition-colors">
+        👤 {cleanNames.length}
+      </span>
+      <div className="hidden group-hover/names:block absolute left-0 bottom-full mb-1.5 z-30 w-56 p-2.5 rounded-xl bg-slate-950 border border-slate-700 shadow-2xl font-sans pointer-events-none">
+        <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+          {label} ({cleanNames.length})
+        </div>
+        <div className="text-[11px] text-slate-100 leading-relaxed break-words">
+          {cleanNames.join(', ')}
+        </div>
       </div>
     </div>
   );
@@ -525,6 +566,7 @@ export default function AdminAnalyticsTab({ token }) {
     uniqueVisitors: 0,
     logins: 0,
     whatsappConnected: 0,
+    whatsappReconnected: 0,
     visitorToLoginRate: 0,
     loginToWaRate: 0
   };
@@ -593,8 +635,8 @@ export default function AdminAnalyticsTab({ token }) {
         </div>
       </div>
 
-      {/* ── Summary Funnel Metric Cards (Compact 2x2 on Mobile, 4 in row on Desktop) ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+      {/* ── Summary Funnel Metric Cards (5 Compact Cards) ── */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
         {/* Card 1: Unique Visitors */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-md hover:border-sky-500/50 transition-all">
           <div className="flex items-center justify-between">
@@ -627,7 +669,7 @@ export default function AdminAnalyticsTab({ token }) {
             {summary.totalViews.toLocaleString()}
           </div>
           <p className="text-[10px] text-slate-400 mt-0.5 truncate">
-            Total page opens & repeat loads
+            Total page opens &amp; repeat loads
           </p>
         </div>
 
@@ -645,25 +687,43 @@ export default function AdminAnalyticsTab({ token }) {
             {summary.logins.toLocaleString()}
           </div>
           <p className="text-[10px] text-slate-400 mt-0.5 truncate">
-            Accounts logged in or registered
+            Hover chart/table to see names
           </p>
         </div>
 
-        {/* Card 4: WhatsApp Connected */}
+        {/* Card 4: 1st-Time WhatsApp Connected */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-md hover:border-green-500/50 transition-all">
           <div className="flex items-center justify-between">
             <span className="text-[11px] sm:text-xs font-bold text-green-400 flex items-center gap-1">
-              <span>📱</span> WhatsApp Connected
+              <span>📱</span> 1st-Time WA Connect
             </span>
             <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-green-950 text-green-300 border border-green-800/80 font-bold">
-              {summary.loginToWaRate}% of users
+              {summary.loginToWaRate}% new
             </span>
           </div>
           <div className="text-xl sm:text-2xl font-black text-white mt-1">
             {summary.whatsappConnected.toLocaleString()}
           </div>
           <p className="text-[10px] text-slate-400 mt-0.5 truncate">
-            QR scanned & live WhatsApp sessions
+            New users linking WhatsApp 1st time
+          </p>
+        </div>
+
+        {/* Card 5: WhatsApp Reconnected (Returning Active Users) */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-md hover:border-amber-500/50 transition-all col-span-2 md:col-span-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] sm:text-xs font-bold text-amber-400 flex items-center gap-1">
+              <span>🔄</span> WA Reconnected
+            </span>
+            <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-800/80 font-bold">
+              Active
+            </span>
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-white mt-1">
+            {(summary.whatsappReconnected || 0).toLocaleString()}
+          </div>
+          <p className="text-[10px] text-slate-400 mt-0.5 truncate">
+            Existing users active / reconnected
           </p>
         </div>
       </div>
@@ -680,7 +740,7 @@ export default function AdminAnalyticsTab({ token }) {
               : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
           }`}
         >
-          📊 All 4 Graphs (Grid)
+          📊 All Graphs (Grid)
         </button>
         <button
           type="button"
@@ -735,11 +795,22 @@ export default function AdminAnalyticsTab({ token }) {
               : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
           }`}
         >
-          📱 WhatsApp
+          📱 1st-Time WA
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('reconnects')}
+          className={`px-2.5 py-1 rounded-lg font-bold text-[11px] whitespace-nowrap transition-all ${
+            viewMode === 'reconnects'
+              ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
+              : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          🔄 WA Reconnected
         </button>
       </div>
 
-      {/* ── Graphs Container: 2x2 Compact Grid (All 4 fit onto screen at once!) ── */}
+      {/* ── Graphs Container ── */}
       <div>
         {/* Comparison Mode (Unique Visitors vs Total Clicks) */}
         {viewMode === 'compare' && (
@@ -758,7 +829,7 @@ export default function AdminAnalyticsTab({ token }) {
           />
         )}
 
-        {/* 2x2 Grid Mode: All 4 Panels visible at once without scrolling! */}
+        {/* Grid Mode: All Panels visible */}
         {viewMode === 'all' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
             {/* Panel 1: Unique Visitors */}
@@ -783,27 +854,43 @@ export default function AdminAnalyticsTab({ token }) {
               height={115}
             />
 
-            {/* Panel 3: User Logins / Signups */}
+            {/* Panel 3: User Logins / Signups (hover shows user names) */}
             <CloudflareChart
               title="User Logins & Signups"
-              subtitle="Authenticated"
+              subtitle="Hover for names"
               metricKey="logins"
+              namesKey="loginUserNames"
               color="#10b981"
               totalValue={summary.logins}
               data={timeline}
               height={115}
             />
 
-            {/* Panel 4: WhatsApp Connected */}
+            {/* Panel 4: 1st-Time WhatsApp Connected (hover shows user names) */}
             <CloudflareChart
-              title="WhatsApp Connected"
-              subtitle="Live Sockets"
+              title="1st-Time WhatsApp Connected"
+              subtitle="New Users Only"
               metricKey="whatsappConnected"
+              namesKey="waFirstConnectNames"
               color="#22c55e"
               totalValue={summary.whatsappConnected}
               data={timeline}
               height={115}
             />
+
+            {/* Panel 5: Returning Users Reconnected WhatsApp (hover shows user names) */}
+            <div className="md:col-span-2">
+              <CloudflareChart
+                title="WhatsApp Reconnected (Active Returning Users)"
+                subtitle="Hover for user names"
+                metricKey="whatsappReconnected"
+                namesKey="waReconnectNames"
+                color="#f59e0b"
+                totalValue={summary.whatsappReconnected || 0}
+                data={timeline}
+                height={110}
+              />
+            </div>
           </div>
         )}
 
@@ -835,8 +922,9 @@ export default function AdminAnalyticsTab({ token }) {
         {viewMode === 'logins' && (
           <CloudflareChart
             title="User Logins & Signups"
-            subtitle="Authenticated"
+            subtitle="Hover for user names"
             metricKey="logins"
+            namesKey="loginUserNames"
             color="#10b981"
             totalValue={summary.logins}
             data={timeline}
@@ -846,11 +934,25 @@ export default function AdminAnalyticsTab({ token }) {
 
         {viewMode === 'whatsapp' && (
           <CloudflareChart
-            title="WhatsApp Connected"
-            subtitle="Live Sockets"
+            title="1st-Time WhatsApp Connected"
+            subtitle="New Users Only"
             metricKey="whatsappConnected"
+            namesKey="waFirstConnectNames"
             color="#22c55e"
             totalValue={summary.whatsappConnected}
+            data={timeline}
+            height={150}
+          />
+        )}
+
+        {viewMode === 'reconnects' && (
+          <CloudflareChart
+            title="WhatsApp Reconnected (Active Returning Users)"
+            subtitle="Hover for user names"
+            metricKey="whatsappReconnected"
+            namesKey="waReconnectNames"
+            color="#f59e0b"
+            totalValue={summary.whatsappReconnected || 0}
             data={timeline}
             height={150}
           />
@@ -883,7 +985,8 @@ export default function AdminAnalyticsTab({ token }) {
                     <th className="py-2 px-3 font-bold">Unique Visitors</th>
                     <th className="py-2 px-3 font-bold">Total Clicks</th>
                     <th className="py-2 px-3 font-bold">Logins</th>
-                    <th className="py-2 px-3 font-bold">WhatsApp Connected</th>
+                    <th className="py-2 px-3 font-bold">1st-Time WA</th>
+                    <th className="py-2 px-3 font-bold">WA Reconnected</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-mono text-xs">
@@ -898,11 +1001,29 @@ export default function AdminAnalyticsTab({ token }) {
                       <td className="py-1.5 px-3 text-indigo-400 font-bold">
                         {row.totalViews}
                       </td>
-                      <td className="py-1.5 px-3 text-emerald-400 font-bold">
-                        {row.logins}
+                      <td className="py-1.5 px-3">
+                        <MetricWithNames
+                          count={row.logins}
+                          names={row.loginUserNames}
+                          colorClass="text-emerald-400"
+                          label="Logins"
+                        />
                       </td>
-                      <td className="py-1.5 px-3 text-green-400 font-bold">
-                        {row.whatsappConnected}
+                      <td className="py-1.5 px-3">
+                        <MetricWithNames
+                          count={row.whatsappConnected}
+                          names={row.waFirstConnectNames}
+                          colorClass="text-green-400"
+                          label="1st-Time WA"
+                        />
+                      </td>
+                      <td className="py-1.5 px-3">
+                        <MetricWithNames
+                          count={row.whatsappReconnected || 0}
+                          names={row.waReconnectNames}
+                          colorClass="text-amber-400"
+                          label="Reconnected WA"
+                        />
                       </td>
                     </tr>
                   ))}

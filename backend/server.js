@@ -191,7 +191,7 @@ app.post('/api/auth/signup', async (req, res) => {
     }
 
     const user = await db.createAuthAccount({ name, email: cleanEmail, password });
-    db.recordAnalyticsEvent('login').catch(() => {});
+    db.recordAnalyticsEvent('login', `user_acc_${user.id}`, user.name).catch(() => {});
     emailAutomation.enqueueEmailForTrigger('on_signup', {
       userId: user.id,
       email: user.email,
@@ -231,7 +231,7 @@ app.post('/api/auth/login', async (req, res) => {
       { _id: account._id },
       { $set: { lastLoginAt: new Date(), lastSeenAt: new Date() } }
     );
-    db.recordAnalyticsEvent('login').catch(() => {});
+    db.recordAnalyticsEvent('login', `user_acc_${account._id.toString()}`, account.name).catch(() => {});
     const user = {
       id: account._id.toString(),
       name: account.name,
@@ -310,7 +310,7 @@ app.get('/api/auth/google-login/callback', async (req, res) => {
     }
 
     const user = { id: account._id.toString(), name: account.name, email: account.email };
-    db.recordAnalyticsEvent('login').catch(() => {});
+    db.recordAnalyticsEvent('login', `user_acc_${user.id}`, user.name).catch(() => {});
     const token = db.encrypt(JSON.stringify({ id: user.id, email: user.email, timestamp: Date.now() }));
     const frontendUrl = process.env.FRONTEND_URL || 'https://www.wascheduler.site';
     const redirectTarget = `${frontendUrl}/?token=${encodeURIComponent(token)}&user=${encodeURIComponent(JSON.stringify(user))}`;
@@ -437,7 +437,7 @@ app.get('/api/status', async (req, res) => {
         initializingSessions.add(req.sessionId);
         lastAutoInitTime.set(req.sessionId, now);
         console.log(`[Server] Restoring saved authenticated session from DB: ${req.sessionId}`);
-        whatsapp.initWhatsApp(req.sessionId)
+        whatsapp.initWhatsApp(req.sessionId, { userInitiated: true })
           .catch((err) => {
             console.error(`[Server] Error restoring session ${req.sessionId}:`, err.message);
           })

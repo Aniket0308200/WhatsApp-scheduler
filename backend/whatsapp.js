@@ -778,7 +778,7 @@ async function resolveContactLive(sessionId, phone) {
 
 // ─── Initialise Session Socket ────────────────────────────────────────────────
 
-async function initWhatsApp(sessionId) {
+async function initWhatsApp(sessionId, options = {}) {
   if (!sessionId) {
     console.error('[WA] Cannot initWhatsApp: sessionId is undefined');
     return null;
@@ -787,6 +787,9 @@ async function initWhatsApp(sessionId) {
   // If already connected with an active socket, do not re-create socket
   const existing = sessions.get(sessionId);
   if (existing && existing.status === 'connected' && existing.sock) {
+    if (options.userInitiated && sessionId.startsWith('user_acc_')) {
+      db.recordAnalyticsEvent('whatsappReconnected', sessionId).catch(() => {});
+    }
     return existing.sock;
   }
 
@@ -796,7 +799,7 @@ async function initWhatsApp(sessionId) {
     return activeInitPromises.get(sessionId);
   }
 
-  const promise = _performInitWhatsApp(sessionId);
+  const promise = _performInitWhatsApp(sessionId, options);
   activeInitPromises.set(sessionId, promise);
   try {
     return await promise;
@@ -805,7 +808,7 @@ async function initWhatsApp(sessionId) {
   }
 }
 
-async function _performInitWhatsApp(sessionId) {
+async function _performInitWhatsApp(sessionId, options = {}) {
   let session = sessions.get(sessionId);
   if (!session) {
     session = {
@@ -823,9 +826,12 @@ async function _performInitWhatsApp(sessionId) {
       bufferTimeout: null,
       isExplicitClosing: false,
       isPendingPairingScan: false,
+      isUserInitiated: Boolean(options.userInitiated),
       lastActivityAt: Date.now()
     };
     sessions.set(sessionId, session);
+  } else if (options.userInitiated) {
+    session.isUserInitiated = true;
   }
 
   // Clear any existing reconnect timer
@@ -1131,7 +1137,9 @@ async function _performInitWhatsApp(sessionId) {
         session.status === 'qr_ready' ||
         session.isPendingPairingScan
       );
+      const isUserTriggered = Boolean(wasPendingScan || session.isUserInitiated);
       session.isPendingPairingScan = false;
+      session.isUserInitiated = false;
       session.status = 'connected';
       session.qrBase64 = null;
       session.pairingCode = null;
@@ -1143,13 +1151,17 @@ async function _performInitWhatsApp(sessionId) {
         session.reconnectTimer = null;
       }
 
-      // Record analytics ONLY for genuine new user QR scans (NEVER on server restarts or reconnects)
-      if (wasPendingScan) {
-        try {
-          db.recordAnalyticsEvent('whatsappConnected', sessionId).catch(() => {});
-        } catch (analyticsErr) {
-          // Safe, non-blocking
-        }
+      // Anonymous Direct-QR sessions track analytics here (registered accounts are classified below)
+      if (!sessionId.startsWith('user_acc_') && wasPendingScan) {
+        (async () => {
+          try {
+            const existingUser = await db.User.findOne({ sessionId }).select('createdAt name').lean();
+            const isFresh = !existingUser || (Date.now() - new Date(existingUser.createdAt).getTime()) < 10 * 60_000;
+            const eventType = isFresh ? 'whatsappConnected' : 'whatsappReconnected';
+            const displayName = existingUser?.name || session.connectedProfile?.name || 'QR User';
+            await db.recordAnalyticsEvent(eventType, sessionId, displayName);
+          } catch (_) {}
+        })();
       }
 
       if (session.contactsBuffer) {
@@ -1232,22 +1244,31 @@ async function _performInitWhatsApp(sessionId) {
                 (existingPhone.length >= 10 && cleanPhone.length >= 10 && existingPhone.slice(-10) === cleanPhone.slice(-10));
 
               if (isSamePhone) {
-                if (!account.linkedWhatsAppPhone || account.linkedWhatsAppPhone !== cleanPhone) {
-                  const wasFirstWhatsAppLink = !account.linkedWhatsAppPhone;
+                const wasFirstWhatsAppLink = !account.linkedWhatsAppPhone;
+                if (wasFirstWhatsAppLink || account.linkedWhatsAppPhone !== cleanPhone) {
                   account.linkedWhatsAppPhone = cleanPhone;
                   account.linkedWhatsAppJid = session.connectedProfile.jid || `${cleanPhone}@s.whatsapp.net`;
                   account.linkedWhatsAppAt = new Date();
+                  if (wasFirstWhatsAppLink && !account.firstWhatsAppConnectedAt) {
+                    account.firstWhatsAppConnectedAt = new Date();
+                  }
                   await account.save();
                   console.log(`[WA] [Account Link] Account ${accountId} locked to WhatsApp phone +${cleanPhone}`);
-                  db.recordAnalyticsEvent('whatsappConnected', sessionId).catch(() => {});
+
                   if (wasFirstWhatsAppLink) {
+                    db.recordAnalyticsEvent('whatsappConnected', sessionId, account.name).catch(() => {});
                     require('./emailAutomation').enqueueEmailForTrigger('on_whatsapp_connect', {
                       userId: account._id.toString(),
                       email: account.email,
                       name: account.name,
                       accountCreatedAt: account.createdAt
                     }).catch(() => {});
+                  } else if (isUserTriggered) {
+                    db.recordAnalyticsEvent('whatsappReconnected', sessionId, account.name).catch(() => {});
                   }
+                } else if (isUserTriggered) {
+                  // Returning user whose WhatsApp reconnected/restored today
+                  db.recordAnalyticsEvent('whatsappReconnected', sessionId, account.name).catch(() => {});
                 }
               } else {
                 console.log(`[WA] [Account Link Update] Account ${accountId} re-linked to new WhatsApp phone +${cleanPhone} (previously +${existingPhone})`);
@@ -1255,7 +1276,7 @@ async function _performInitWhatsApp(sessionId) {
                 account.linkedWhatsAppJid = session.connectedProfile.jid || `${cleanPhone}@s.whatsapp.net`;
                 account.linkedWhatsAppAt = new Date();
                 await account.save();
-                db.recordAnalyticsEvent('whatsappConnected', sessionId).catch(() => {});
+                db.recordAnalyticsEvent('whatsappReconnected', sessionId, account.name).catch(() => {});
               }
             }
           } catch (accErr) {

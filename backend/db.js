@@ -119,6 +119,7 @@ const AuthAccountSchema = new mongoose.Schema({
   linkedWhatsAppPhone: { type: String, default: null },
   linkedWhatsAppJid: { type: String, default: null },
   linkedWhatsAppAt: { type: Date, default: null },
+  firstWhatsAppConnectedAt: { type: Date, default: null },
   plan: { type: String, enum: ['free', 'starter', 'pro'], default: 'free' },
   planStatus: { type: String, enum: ['free', 'pending', 'starter', 'pro', 'active', 'expired'], default: 'free' },
   billingCycle: { type: String, enum: ['monthly', 'yearly'], default: 'monthly' },
@@ -367,7 +368,11 @@ const DailyAnalyticsSchema = new mongoose.Schema({
   totalViews: { type: Number, default: 0 },
   uniqueVisitors: { type: Number, default: 0 },
   logins: { type: Number, default: 0 },
-  whatsappConnected: { type: Number, default: 0 }
+  whatsappConnected: { type: Number, default: 0 },
+  whatsappReconnected: { type: Number, default: 0 },
+  loginUserNames: { type: [String], default: [] },
+  waFirstConnectNames: { type: [String], default: [] },
+  waReconnectNames: { type: [String], default: [] }
 }, { timestamps: true });
 
 const DailyAnalytics = mongoose.model('DailyAnalytics', DailyAnalyticsSchema);
@@ -484,40 +489,77 @@ async function recordVisitorClick(visitorId) {
   }
 }
 
-async function recordAnalyticsEvent(eventType, sessionId = null) {
+const ANALYTICS_ADMIN_EMAIL = 'aniketchouhan314@gmail.com';
+
+async function resolveAnalyticsAccountInfo(sessionId, providedName = null) {
+  let resolvedName = providedName ? String(providedName).trim() : '';
+  let isAdmin = false;
+
+  if (sessionId && String(sessionId).startsWith('user_acc_')) {
+    const accountId = String(sessionId).replace('user_acc_', '');
+    try {
+      if (mongoose.Types.ObjectId.isValid(accountId)) {
+        const acc = await AuthAccount.findById(accountId).select('name email').lean();
+        if (acc) {
+          if (String(acc.email || '').trim().toLowerCase() === ANALYTICS_ADMIN_EMAIL) {
+            isAdmin = true;
+          }
+          if (!resolvedName && acc.name) {
+            resolvedName = String(acc.name).trim();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  return { resolvedName, isAdmin };
+}
+
+async function recordAnalyticsEvent(eventType, sessionId = null, userName = null) {
   if (!eventType) return;
   const date = getKolkataDateString();
-  const field = eventType === 'whatsappConnected' ? 'whatsappConnected' : 'logins';
 
   try {
-    if (eventType === 'whatsappConnected') {
-      // Only count unique user connections per day (ignore socket reconnects / server restarts)
+    const { resolvedName, isAdmin } = await resolveAnalyticsAccountInfo(sessionId, userName);
+    if (isAdmin) return; // Never count admin activity in customer analytics
+
+    const cleanName = resolvedName || (eventType === 'login' ? '' : 'QR User');
+
+    if (eventType === 'whatsappConnected' || eventType === 'whatsappReconnected') {
+      const isReconnect = eventType === 'whatsappReconnected';
+      const countField = isReconnect ? 'whatsappReconnected' : 'whatsappConnected';
+      const namesField = isReconnect ? 'waReconnectNames' : 'waFirstConnectNames';
+      const prefix = isReconnect ? 'wa_reconn_' : 'wa_conn_';
+
       if (sessionId) {
         try {
-          await VisitorLog.create({ date, visitorId: `wa_conn_${sessionId}` });
-          await DailyAnalytics.updateOne(
-            { date },
-            { $inc: { whatsappConnected: 1 } },
-            { upsert: true }
-          );
+          await VisitorLog.create({ date, visitorId: `${prefix}${sessionId}` });
+          const update = { $inc: { [countField]: 1 } };
+          if (cleanName) update.$addToSet = { [namesField]: cleanName };
+          await DailyAnalytics.updateOne({ date }, update, { upsert: true });
         } catch (dupErr) {
-          // Already connected today -> do not increment
+          if (dupErr.code !== 11000) throw dupErr;
+          if (cleanName) {
+            await DailyAnalytics.updateOne({ date }, { $addToSet: { [namesField]: cleanName } });
+          }
         }
+      } else {
+        const update = { $inc: { [countField]: 1 } };
+        if (cleanName) update.$addToSet = { [namesField]: cleanName };
+        await DailyAnalytics.updateOne({ date }, update, { upsert: true });
       }
       return;
     }
 
-    await DailyAnalytics.updateOne(
-      { date },
-      { $inc: { [field]: 1 } },
-      { upsert: true }
-    );
+    const update = { $inc: { logins: 1 } };
+    if (cleanName) update.$addToSet = { loginUserNames: cleanName };
+    await DailyAnalytics.updateOne({ date }, update, { upsert: true });
   } catch (err) {
     console.error(`[Analytics] recordAnalyticsEvent(${eventType}) error:`, err.message);
   }
 }
 
-// Ensure today's whatsappConnected matches actual verified user WhatsApp connections
+// Ensure today's 1st-time whatsappConnected reflects actual first-time WA connections only
 setTimeout(async () => {
   try {
     const today = getKolkataDateString();
@@ -525,13 +567,13 @@ setTimeout(async () => {
     const endD = new Date(`${today}T23:59:59.999+05:30`);
 
     const authCount = await AuthAccount.countDocuments({
+      email: { $ne: ANALYTICS_ADMIN_EMAIL },
       $or: [
+        { firstWhatsAppConnectedAt: { $gte: startD, $lte: endD } },
         {
+          firstWhatsAppConnectedAt: null,
           createdAt: { $gte: startD, $lte: endD },
           linkedWhatsAppPhone: { $exists: true, $ne: null, $ne: '' }
-        },
-        {
-          linkedWhatsAppAt: { $gte: startD, $lte: endD }
         }
       ]
     });
@@ -578,54 +620,65 @@ async function getAnalyticsData(startDate, endDate) {
 
   let historicalSignupsMap = {};
   let historicalWaMap = {};
+  let historicalLoginNamesMap = {};
+  let historicalWaFirstNamesMap = {};
   try {
     const startD = new Date(`${start}T00:00:00+05:30`);
     const endD = new Date(`${end}T23:59:59.999+05:30`);
 
     const signupAgg = await AuthAccount.aggregate([
-      { $match: { createdAt: { $gte: startD, $lte: endD } } },
+      { $match: { createdAt: { $gte: startD, $lte: endD }, email: { $ne: ANALYTICS_ADMIN_EMAIL } } },
       {
         $group: {
           _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "Asia/Kolkata" } },
-          count: { $sum: 1 }
+          count: { $sum: 1 },
+          names: { $addToSet: "$name" }
         }
       }
     ]);
     for (const item of signupAgg) {
-      if (item._id) historicalSignupsMap[item._id] = item.count;
+      if (item._id) {
+        historicalSignupsMap[item._id] = item.count;
+        historicalLoginNamesMap[item._id] = (item.names || []).filter(Boolean);
+      }
     }
 
-    // Aggregate WhatsApp connections from AuthAccount (registered users who linked phone)
+    // Aggregate 1st-time WhatsApp connections from AuthAccount (never count returning reconnects here)
     const waAgg = await AuthAccount.aggregate([
       {
         $match: {
+          email: { $ne: ANALYTICS_ADMIN_EMAIL },
           $or: [
+            { firstWhatsAppConnectedAt: { $gte: startD, $lte: endD } },
             {
+              firstWhatsAppConnectedAt: null,
               createdAt: { $gte: startD, $lte: endD },
               linkedWhatsAppPhone: { $exists: true, $ne: null, $ne: '' }
-            },
-            {
-              linkedWhatsAppAt: { $gte: startD, $lte: endD }
             }
           ]
         }
       },
       {
         $project: {
+          name: 1,
           eventDate: {
-            $ifNull: ['$linkedWhatsAppAt', '$createdAt']
+            $ifNull: ['$firstWhatsAppConnectedAt', '$createdAt']
           }
         }
       },
       {
         $group: {
           _id: { $dateToString: { format: "%Y-%m-%d", date: "$eventDate", timezone: "Asia/Kolkata" } },
-          count: { $sum: 1 }
+          count: { $sum: 1 },
+          names: { $addToSet: "$name" }
         }
       }
     ]);
     for (const item of waAgg) {
-      if (item._id) historicalWaMap[item._id] = (historicalWaMap[item._id] || 0) + item.count;
+      if (item._id) {
+        historicalWaMap[item._id] = (historicalWaMap[item._id] || 0) + item.count;
+        historicalWaFirstNamesMap[item._id] = (item.names || []).filter(Boolean);
+      }
     }
 
     // Also include legacy User model connections
@@ -642,7 +695,7 @@ async function getAnalyticsData(startDate, endDate) {
       if (item._id) historicalWaMap[item._id] = Math.max(historicalWaMap[item._id] || 0, item.count);
     }
 
-    // Also include verified VisitorLog connections
+    // Also include verified VisitorLog 1st-time connections
     const visitorWaAgg = await VisitorLog.aggregate([
       {
         $match: {
@@ -672,6 +725,7 @@ async function getAnalyticsData(startDate, endDate) {
   let uniqueVisitors = 0;
   let logins = 0;
   let whatsappConnected = 0;
+  let whatsappReconnected = 0;
 
   let loopCount = 0;
   while (curr <= stop && loopCount < 400) {
@@ -689,18 +743,34 @@ async function getAnalyticsData(startDate, endDate) {
       Number(existing.whatsappConnected || 0),
       Number(historicalWaMap[dateStr] || 0)
     );
+    const dayWaReconnect = Number(existing.whatsappReconnected || 0);
+
+    const loginUserNames = Array.from(
+      new Set([...(existing.loginUserNames || []), ...(historicalLoginNamesMap[dateStr] || [])].filter(Boolean))
+    );
+    const waFirstConnectNames = Array.from(
+      new Set([...(existing.waFirstConnectNames || []), ...(historicalWaFirstNamesMap[dateStr] || [])].filter(Boolean))
+    );
+    const waReconnectNames = Array.from(
+      new Set((existing.waReconnectNames || []).filter(Boolean))
+    );
 
     totalViews += dayViews;
     uniqueVisitors += dayUnique;
     logins += dayLogins;
     whatsappConnected += dayWa;
+    whatsappReconnected += dayWaReconnect;
 
     timeline.push({
       date: dateStr,
       totalViews: dayViews,
       uniqueVisitors: dayUnique,
       logins: dayLogins,
-      whatsappConnected: dayWa
+      whatsappConnected: dayWa,
+      whatsappReconnected: dayWaReconnect,
+      loginUserNames,
+      waFirstConnectNames,
+      waReconnectNames
     });
 
     curr.setDate(curr.getDate() + 1);
@@ -720,6 +790,7 @@ async function getAnalyticsData(startDate, endDate) {
       uniqueVisitors,
       logins,
       whatsappConnected,
+      whatsappReconnected,
       visitorToLoginRate,
       loginToWaRate
     },
