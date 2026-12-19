@@ -412,6 +412,7 @@ const initializingSessions = new Set();
 // Tracks last time a session was auto-initialized from status polling
 // to prevent re-init storm when frontend polls every 4 seconds.
 const lastAutoInitTime = new Map();
+const lastDailyActiveWaMap = new Map();
 const AUTO_INIT_THROTTLE_MS = 15_000; // minimum 15 seconds between auto-inits
 
 /**
@@ -449,9 +450,18 @@ app.get('/api/status', async (req, res) => {
   }
 
   const profile = whatsapp.getConnectedProfile(req.sessionId);
+  const waStatus = whatsapp.getStatus(req.sessionId);
+
+  if (waStatus === 'connected' && String(req.sessionId).startsWith('user_acc_')) {
+    const todayStr = db.getKolkataDateString();
+    if (lastDailyActiveWaMap.get(req.sessionId) !== todayStr) {
+      lastDailyActiveWaMap.set(req.sessionId, todayStr);
+      db.recordAnalyticsEvent('whatsappReconnected', req.sessionId, profile?.name || null).catch(() => {});
+    }
+  }
 
   res.json({
-    status:      whatsapp.getStatus(req.sessionId),
+    status:      waStatus,
     qr:          whatsapp.getQR(req.sessionId),
     pairingCode: whatsapp.getPairingCode(req.sessionId),
     profile: {

@@ -491,15 +491,18 @@ async function recordVisitorClick(visitorId) {
 
 const ANALYTICS_ADMIN_EMAIL = 'aniketchouhan314@gmail.com';
 
-async function resolveAnalyticsAccountInfo(sessionId, providedName = null) {
+async function resolveAnalyticsAccountInfo(sessionId, providedName = null, dateStr = null) {
   let resolvedName = providedName ? String(providedName).trim() : '';
   let isAdmin = false;
+  let isFirstConnectToday = false;
 
   if (sessionId && String(sessionId).startsWith('user_acc_')) {
     const accountId = String(sessionId).replace('user_acc_', '');
     try {
       if (mongoose.Types.ObjectId.isValid(accountId)) {
-        const acc = await AuthAccount.findById(accountId).select('name email').lean();
+        const acc = await AuthAccount.findById(accountId)
+          .select('name email linkedWhatsAppPhone firstWhatsAppConnectedAt')
+          .lean();
         if (acc) {
           if (String(acc.email || '').trim().toLowerCase() === ANALYTICS_ADMIN_EMAIL) {
             isAdmin = true;
@@ -507,12 +510,15 @@ async function resolveAnalyticsAccountInfo(sessionId, providedName = null) {
           if (!resolvedName && acc.name) {
             resolvedName = String(acc.name).trim();
           }
+          if (dateStr && acc.firstWhatsAppConnectedAt && getKolkataDateString(new Date(acc.firstWhatsAppConnectedAt)) === dateStr) {
+            isFirstConnectToday = true;
+          }
         }
       }
     } catch (_) {}
   }
 
-  return { resolvedName, isAdmin };
+  return { resolvedName, isAdmin, isFirstConnectToday };
 }
 
 async function recordAnalyticsEvent(eventType, sessionId = null, userName = null) {
@@ -520,13 +526,21 @@ async function recordAnalyticsEvent(eventType, sessionId = null, userName = null
   const date = getKolkataDateString();
 
   try {
-    const { resolvedName, isAdmin } = await resolveAnalyticsAccountInfo(sessionId, userName);
+    const { resolvedName, isAdmin, isFirstConnectToday } = await resolveAnalyticsAccountInfo(sessionId, userName, date);
     if (isAdmin) return; // Never count admin activity in customer analytics
 
     const cleanName = resolvedName || (eventType === 'login' ? '' : 'QR User');
 
     if (eventType === 'whatsappConnected' || eventType === 'whatsappReconnected') {
       const isReconnect = eventType === 'whatsappReconnected';
+      if (isReconnect && isFirstConnectToday) {
+        return; // Brand-new 1st-time WA connection today stays only in 1st-Time WA Connect
+      }
+      if (isReconnect && sessionId) {
+        const firstTodayLog = await VisitorLog.findOne({ date, visitorId: `wa_conn_${sessionId}` }).select('_id').lean();
+        if (firstTodayLog) return;
+      }
+
       const countField = isReconnect ? 'whatsappReconnected' : 'whatsappConnected';
       const namesField = isReconnect ? 'waReconnectNames' : 'waFirstConnectNames';
       const prefix = isReconnect ? 'wa_reconn_' : 'wa_conn_';
@@ -559,14 +573,34 @@ async function recordAnalyticsEvent(eventType, sessionId = null, userName = null
   }
 }
 
-// Ensure today's 1st-time whatsappConnected reflects actual first-time WA connections only
+// Reconcile today's 1st-time whatsappConnected against actual verified first-time connections
 setTimeout(async () => {
   try {
     const today = getKolkataDateString();
     const startD = new Date(`${today}T00:00:00+05:30`);
     const endD = new Date(`${today}T23:59:59.999+05:30`);
 
-    const authCount = await AuthAccount.countDocuments({
+    // Clean out any stale wa_conn_user_acc_* logs from earlier buggy builds where user wasn't actually a 1st-time WA link today
+    const todayLogs = await VisitorLog.find({ date: today, visitorId: { $regex: '^wa_conn_user_acc_' } }).lean();
+    for (const log of todayLogs) {
+      const accountId = String(log.visitorId).replace('wa_conn_user_acc_', '');
+      if (!mongoose.Types.ObjectId.isValid(accountId)) continue;
+      const acc = await AuthAccount.findById(accountId)
+        .select('email linkedWhatsAppPhone firstWhatsAppConnectedAt createdAt')
+        .lean();
+      const isGenuineTodayFirst = Boolean(
+        acc &&
+        String(acc.email || '').toLowerCase() !== ANALYTICS_ADMIN_EMAIL &&
+        acc.linkedWhatsAppPhone &&
+        ((acc.firstWhatsAppConnectedAt && new Date(acc.firstWhatsAppConnectedAt) >= startD) ||
+         (!acc.firstWhatsAppConnectedAt && new Date(acc.createdAt) >= startD))
+      );
+      if (!isGenuineTodayFirst) {
+        await VisitorLog.deleteOne({ _id: log._id }).catch(() => {});
+      }
+    }
+
+    const todayFirstAccounts = await AuthAccount.find({
       email: { $ne: ANALYTICS_ADMIN_EMAIL },
       $or: [
         { firstWhatsAppConnectedAt: { $gte: startD, $lte: endD } },
@@ -576,17 +610,21 @@ setTimeout(async () => {
           linkedWhatsAppPhone: { $exists: true, $ne: null, $ne: '' }
         }
       ]
-    });
-    const verifiedVisitorLog = await VisitorLog.countDocuments({ date: today, visitorId: { $regex: '^wa_conn_' } });
-    const verifiedWa = Math.max(authCount, verifiedVisitorLog);
+    }).select('name').lean();
 
-    if (verifiedWa > 0) {
-      await DailyAnalytics.updateOne(
-        { date: today },
-        { $max: { whatsappConnected: verifiedWa } },
-        { upsert: true }
-      );
-    }
+    const directQrToday = await VisitorLog.countDocuments({
+      date: today,
+      visitorId: { $regex: '^wa_conn_(?!user_acc_)' }
+    });
+
+    const verifiedWa = todayFirstAccounts.length + directQrToday;
+    const verifiedNames = Array.from(new Set(todayFirstAccounts.map(a => a.name).filter(Boolean)));
+
+    await DailyAnalytics.updateOne(
+      { date: today },
+      { $set: { whatsappConnected: verifiedWa, waFirstConnectNames: verifiedNames } },
+      { upsert: true }
+    );
   } catch (err) {
     console.warn('[Analytics sync note]:', err.message);
   }
@@ -681,9 +719,15 @@ async function getAnalyticsData(startDate, endDate) {
       }
     }
 
-    // Also include legacy User model connections
+    // Also include legacy Direct-QR User model connections (exclude user_acc_* and placeholder rows without phone)
     const legacyWaAgg = await User.aggregate([
-      { $match: { createdAt: { $gte: startD, $lte: endD } } },
+      {
+        $match: {
+          createdAt: { $gte: startD, $lte: endD },
+          sessionId: { $not: /^user_acc_/ },
+          phoneNumber: { $exists: true, $nin: ['', 'unknown', null] }
+        }
+      },
       {
         $group: {
           _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "Asia/Kolkata" } },
@@ -739,10 +783,12 @@ async function getAnalyticsData(startDate, endDate) {
       Number(existing.logins || 0),
       Number(historicalSignupsMap[dateStr] || 0)
     );
-    const dayWa = Math.max(
-      Number(existing.whatsappConnected || 0),
-      Number(historicalWaMap[dateStr] || 0)
-    );
+    const dayWa = dateStr === todayStr
+      ? Number(historicalWaMap[dateStr] || 0)
+      : Math.max(
+          Number(existing.whatsappConnected || 0),
+          Number(historicalWaMap[dateStr] || 0)
+        );
     const dayWaReconnect = Number(existing.whatsappReconnected || 0);
 
     const loginUserNames = Array.from(
